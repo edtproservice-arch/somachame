@@ -299,37 +299,14 @@ function RefsManquantes({ manquants, refsSaisies, enCours, onAppliquer }) {
                     .join(' · ')}
                 </p>
               </div>
-              <div className="space-y-2">
+              <div>
                 <Input
                   value={valeurs[m.profil] ?? ''}
                   onChange={(e) => setValeurs((v) => ({ ...v, [m.profil]: e.target.value }))}
-                  placeholder={m.suggestions[0] ? `ex. ${m.suggestions[0].ref}` : 'Référence article'}
-                  list={`sugg-${m.profil}`}
+                  placeholder="Référence article"
                   aria-label={`Référence REF pour ${m.profil}`}
                   disabled={enCours}
                 />
-                <datalist id={`sugg-${m.profil}`}>
-                  {m.suggestions.map((sg) => (
-                    <option key={sg.ref} value={sg.ref}>{`${sg.designation} — ${sg.nuance}`}</option>
-                  ))}
-                </datalist>
-                {m.suggestions.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-muted-foreground">Proches :</span>
-                    {m.suggestions.slice(0, 6).map((sg) => (
-                      <button
-                        key={sg.ref}
-                        type="button"
-                        disabled={enCours}
-                        onClick={() => setValeurs((v) => ({ ...v, [m.profil]: sg.ref }))}
-                        title={`${sg.designation} — ${sg.nuance}`}
-                        className="rounded-md border px-2 py-0.5 text-xs transition-colors hover:bg-muted disabled:opacity-50"
-                      >
-                        {sg.ref}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
             </div>
           ))}
