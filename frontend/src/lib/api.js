@@ -31,11 +31,17 @@ export async function categories() {
   return r.json();
 }
 
-/** Télécharge un fichier produit, sous son nom d'origine. */
-export async function telecharger(jeton, quoi, nom) {
-  const r = await fetch(`/api/telecharger/${jeton}/${quoi}`);
-  if (!r.ok) throw new Error(await erreurDe(r));
-  const url = URL.createObjectURL(await r.blob());
+/**
+ * Enregistre un classeur reçu dans la réponse de /api/convertir (base64).
+ * Aucun nouvel appel au serveur : l'API est sans état (Vercel).
+ */
+const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+export function telecharger(contenuBase64, nom) {
+  const binaire = atob(contenuBase64);
+  const octets = new Uint8Array(binaire.length);
+  for (let i = 0; i < binaire.length; i++) octets[i] = binaire.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([octets], { type: MIME_XLSX }));
   const a = document.createElement('a');
   a.href = url;
   a.download = nom;

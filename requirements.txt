@@ -1,0 +1,4 @@
+# Dépendances de la fonction Python sur Vercel (api/index.py).
+fastapi>=0.115
+python-multipart>=0.0.9
+openpyxl>=3.1

@@ -1,39 +1,35 @@
 """API du convertisseur OF → canevas Odoo.
 
-    POST /api/convertir           (multipart : fichier, code_projet?, source?, categorie?)
-         → résumé + aperçu + jeton de téléchargement
-    GET  /api/telecharger/{jeton}/{produit|nomenclature}
+    POST /api/convertir   (multipart : fichier)
+         → résumé de l'OF + les deux classeurs produits, encodés en base64
     GET  /api/categories
 
-En production, le build du frontend (../frontend/dist) est servi à la racine.
+⚠️ SANS ÉTAT. Sur Vercel, chaque requête peut tomber sur une instance
+différente : un résultat gardé en mémoire entre « Générer » et « Télécharger »
+serait perdu. Les deux fichiers voyagent donc dans la réponse même, et le
+navigateur les enregistre sans rappeler le serveur.
+
+En local, le build du frontend (../frontend/dist) est servi à la racine. Sur
+Vercel, c'est le CDN qui le sert (voir vercel.json).
 """
 
 from __future__ import annotations
 
+import base64
 import time
-import uuid
 from pathlib import Path
-from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from traitement import CATEGORIES, ErreurOF, charger_referentiel, traiter
 
-TAILLE_MAX = 20 * 1024 * 1024
-DUREE_VIE = 60 * 60  # un résultat reste téléchargeable une heure
-MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+# Vercel refuse un corps de requête de plus de 4,5 Mo ; un OF en fait ~100 Ko.
+TAILLE_MAX = 4 * 1024 * 1024
 
 app = FastAPI(title="SOMACHAME — Convertisseur OF")
-REFERENTIEL = charger_referentiel()  # lu une fois : ~940 lignes
-_resultats: dict[str, tuple[float, object]] = {}
-
-
-def _purger():
-    limite = time.time() - DUREE_VIE
-    for k in [k for k, (t, _) in _resultats.items() if t < limite]:
-        del _resultats[k]
+REFERENTIEL = charger_referentiel()  # lu une fois par instance : ~940 lignes
 
 
 @app.get("/api/categories")
@@ -52,7 +48,7 @@ async def convertir(
         raise HTTPException(400, "Déposez un classeur Excel .xlsx (l'Ordre de Fabrication).")
     contenu = await fichier.read()
     if len(contenu) > TAILLE_MAX:
-        raise HTTPException(413, "Fichier trop volumineux (20 Mo maximum).")
+        raise HTTPException(413, "Fichier trop volumineux (4 Mo maximum).")
 
     debut = time.perf_counter()
     try:
@@ -61,12 +57,8 @@ async def convertir(
         raise HTTPException(422, str(e)) from e
     duree = time.perf_counter() - debut
 
-    _purger()
-    jeton = uuid.uuid4().hex
-    _resultats[jeton] = (time.time(), r)
     of = r.of
     return {
-        "jeton": jeton,
         "duree_ms": round(duree * 1000),
         "of": {
             "client": of.client, "projet": of.projet, "code_affaire": of.code_affaire,
@@ -80,32 +72,15 @@ async def convertir(
         "produit": {
             "nom": f"CANVA DE PRODUIT {r.suffixe}.xlsx",
             "compte": r.compte_produit,
+            "contenu": base64.b64encode(r.produit).decode("ascii"),
         },
         "nomenclature": {
             "nom": f"CANVA NOMECLATURE {r.suffixe}.xlsx",
             "compte": r.compte_nomenclature,
+            "contenu": base64.b64encode(r.nomenclature).decode("ascii"),
         },
         "alertes": r.alertes,
     }
-
-
-@app.get("/api/telecharger/{jeton}/{quoi}")
-def telecharger(jeton: str, quoi: str):
-    entree = _resultats.get(jeton)
-    if entree is None:
-        raise HTTPException(404, "Résultat expiré : relancez la conversion.")
-    r = entree[1]
-    if quoi == "produit":
-        contenu, nom = r.produit, f"CANVA DE PRODUIT {r.suffixe}.xlsx"
-    elif quoi == "nomenclature":
-        contenu, nom = r.nomenclature, f"CANVA NOMECLATURE {r.suffixe}.xlsx"
-    else:
-        raise HTTPException(404, "Fichier inconnu.")
-    return Response(
-        contenu,
-        media_type=MIME_XLSX,
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(nom)}"},
-    )
 
 
 DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"

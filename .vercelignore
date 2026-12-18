@@ -1,0 +1,6 @@
+exemples/
+backend/.venv/
+backend/tests/
+**/node_modules/
+frontend/dist/
+.pytest_cache/

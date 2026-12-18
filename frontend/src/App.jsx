@@ -209,16 +209,12 @@ function Resultat({ r }) {
           titre="CANVA DE PRODUIT"
           icone={Boxes}
           sortie={r.produit}
-          jeton={r.jeton}
-          quoi="produit"
           compteurs={Object.entries(r.produit.compte).map(([k, v]) => [k, v])}
         />
         <Sortie
           titre="CANVA NOMECLATURE"
           icone={Workflow}
           sortie={r.nomenclature}
-          jeton={r.jeton}
-          quoi="nomenclature"
           compteurs={[
             ['Débitage', r.nomenclature.compte.debitage],
             ['Assemblage', r.nomenclature.compte.lignes_assemblage],
@@ -233,13 +229,13 @@ function Resultat({ r }) {
   );
 }
 
-function Sortie({ titre, icone: Icone, sortie, jeton, quoi, compteurs }) {
+function Sortie({ titre, icone: Icone, sortie, compteurs }) {
   const [charge, setCharge] = useState(false);
 
   async function recuperer() {
     setCharge(true);
     try {
-      await telecharger(jeton, quoi, sortie.nom);
+      telecharger(sortie.contenu, sortie.nom);
     } catch (e) {
       toast.error('Téléchargement impossible', { description: e.message });
     } finally {
