@@ -1,0 +1,7 @@
+{
+  "name": "somachame-of",
+  "private": true,
+  "engines": {
+    "node": "22.x"
+  }
+}
