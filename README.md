@@ -1,0 +1,52 @@
+# SOMACHAME — Convertisseur OF → Canevas Odoo
+
+Transforme un **Ordre de Fabrication** (`Ordre de fabrication OF;xxxx-Rev xx.xlsx`) en deux fichiers :
+
+| Sortie | Feuilles |
+|---|---|
+| `CANVA DE PRODUIT OF<n°>-<projet>.xlsx` | debitage IN PUT, expd IN PUT, débitage IMPORT (D/), Assem (A/), Soude (S/), Finition (F/), Peint (P/) IMPORT, Feuil1 |
+| `CANVA NOMECLATURE OF<n°>-<projet>.xlsx` | REF, LITE DEBITAGE, LITE ASSEMBLAGE, LISTE DES REPERE SOUDAGE, DEBITAGE / ASSEMBLAGE NOMENC, NOMENC SOUDAGE / FINITION / PEINTURE |
+
+- **backend/** — Python (FastAPI + openpyxl). Toute la logique est dans `traitement.py`.
+  Les modèles `backend/modeles/CANVA DE PRODUIT.xlsx` et `CANVA NOMECLATURE.xlsx` (dont la feuille REF)
+  servent de base aux sorties : remplacez-les pour mettre à jour la présentation ou le référentiel.
+- **frontend/** — React 19 + shadcn/ui (new-york, JSX), charte eDTpro avec le **vert** à la place du bleu
+  (`src/styles/globals.css`, `--primary: 142 72% 29%`).
+
+## Installation (une fois)
+
+```powershell
+cd backend; python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt; cd ..
+cd frontend; npm install; npm run build; cd ..
+```
+
+## Lancer
+
+```powershell
+.\demarrer.ps1
+```
+puis ouvrir http://localhost:8000 (FastAPI sert l'interface construite).
+
+Développement de l'interface : lancer le backend, puis `cd frontend; npm run dev` → http://localhost:5180.
+
+## En ligne de commande (sans interface)
+
+```powershell
+backend\.venv\Scripts\python backend\traitement.py "Ordre de fabrication OF;0198-Rev 00.xlsx" .
+```
+
+## Tests
+
+```powershell
+backend\.venv\Scripts\python -m pytest backend
+```
+
+## Règles appliquées (reprises des formules des canevas)
+
+- Les sorties sont produites **à partir des canevas originaux** (`backend/modeles/`) : même style de tableau, polices, couleurs, formats de nombres, largeurs et mises en forme conditionnelles. Pour changer la présentation, modifiez ces deux fichiers modèles.
+- Les valeurs sont écrites **calculées**, pas en formules : un fichier généré n'a pas de valeur en cache et l'import lirait des cellules vides.
+- Code projet = CODE AFFAIRE, Source = N° OF (feuille DONNEES), modifiables dans l'interface.
+- Composant d'un débit : tôle `PLe*l` → `TN-ee` (épaisseur sur 2 chiffres : `TN-08`, `TN-10`) ;
+  profilé → référence REF dont la désignation est le profil, de même nuance si elle existe, sinon la première.
+  `L60*6` est rapproché de `L60x60x6`.
+- Liste d'assemblage : une ligne sans désignation est l'entête d'un assemblage ; le produit `A/…` et sa quantité sont portés par la 1re pièce.

@@ -1,0 +1,151 @@
+import io
+import sys
+from pathlib import Path
+
+import pytest
+from openpyxl import Workbook, load_workbook
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from traitement import ErreurOF, Ligne, RefArticle, composant_debitage, traiter  # noqa: E402
+
+REFS = [
+    RefArticle("HEA0100", "HEA100", "S275JR"),
+    RefArticle("HEA0100S", "HEA100", "S355JR"),
+    RefArticle("L0060", "L60x60x6", "S275JR"),
+    RefArticle("IPE0200", "IPE200", "S275JR"),
+]
+
+
+def _liste(ws, lignes, entetes):
+    ws.append(["titre"])
+    ws.append(entetes)
+    ws.append([None, None, None, None, "mm"])
+    ws.append(["Total pour"])
+    for l in lignes:
+        ws.append(l)
+
+
+def faux_of() -> bytes:
+    wb = Workbook()
+    d = wb.active
+    d.title = "DONNEES"
+    for r in [("CHAMPS", "VALEUR"), ("CLIENT", "X"), ("CODE AFFAIRE", "2678"), ("N° OF", "198")]:
+        d.append(r)
+    _liste(wb.create_sheet("Liste Expédition"),
+           [["2678-198-P1", "IPE200", None, 2, 1100, 1.4, 44.6, 89.2, "POTEAU"]],
+           ["Repère", "Profil", None, "Quantité", "Long.", "Surface", "P, U", "P Tot", "Désignation"])
+    _liste(wb.create_sheet("Liste Assemblage"),
+           [["2678-198-P1", "POTEAU", 2, None, 1100, 1.4, 44.6, 89.2, None],
+            ["198-PF17", "IPE200", 2, "S235JR", 1080, 0.8, 24.2, 48.4, "POTEAU"],
+            ["198-PL9", "PL12*230", 2, "S235JR", 220, 0.1, 4.8, 9.6, "PLATINE"]],
+           ["Repère", "Profil", "Qté", "Qualité", "Long.", "Surface", "Poids", "Pds Tot", "Désignation"])
+    _liste(wb.create_sheet("Liste Débitage "),
+           [["198-PF17", "IPE200", 2, "S235JR", 1080, 0.8, 24.2, 48.4, "POTEAU"],
+            ["198-PL9", "PL12*230", 2, "S235JR", 220, 0.1, 4.8, 9.6, "PLATINE"]],
+           ["Repère", "Profil", "Qté", "Qualité", "Long.", "Surface", "P, U", "P, T", "Désignation"])
+    f = io.BytesIO()
+    wb.save(f)
+    return f.getvalue()
+
+
+def _feuille(xlsx, nom):
+    return list(load_workbook(io.BytesIO(xlsx))[nom].iter_rows(values_only=True))
+
+
+def test_composant_tole_et_profil():
+    assert composant_debitage(Ligne("a", "PL8*92"), REFS) == ("TN-08", True)
+    assert composant_debitage(Ligne("a", "PL10*120"), REFS) == ("TN-10", True)
+    assert composant_debitage(Ligne("a", "HEA100", qualite="S355JR"), REFS) == ("HEA0100S", True)
+    assert composant_debitage(Ligne("a", "HEA100", qualite="S235JR"), REFS) == ("HEA0100", True)
+    assert composant_debitage(Ligne("a", "L60*6"), REFS) == ("L0060", True)
+    assert composant_debitage(Ligne("a", "IPE999"), REFS) == ("IPE999", False)
+
+
+def test_conversion_complete():
+    r = traiter(faux_of(), refs=REFS)
+    assert r.parametres.code_projet == "2678" and r.parametres.source == "198"
+
+    deb = _feuille(r.produit, "débitage IMPORT")
+    assert deb[1][:3] == ("D/198-PF17", "D/198-PF17", "Fabriquer")
+    assert deb[1][10:12] == (2678, "OF 198")
+    peint = _feuille(r.produit, "Peint IMPORT")
+    assert peint[1][0] == "P/2678-198-P1" and peint[1][12:14] == ("POTEAU", "IPE200")
+
+    nd = _feuille(r.nomenclature, "DEBITAGE NOMENC")
+    assert nd[2][:11] == ("2678/1-Pré-fabrication", "2678/2-Débitage", 2678, 198, "D/198-PL9", 2,
+                          "Unité(D/198-PL9)", "[TN-12]", 9.6, "Kg(TN-12)", "DÉBITAGE")
+
+    na = _feuille(r.nomenclature, "ASSEMBLAGE NOMENC")
+    assert na[1][4:9] == ("A/2678-198-P1", 2, "Unité(A/2678-198-P1)", "D/198-PF17", 2)
+    assert na[2][4] is None and na[2][7] == "D/198-PL9"
+
+    ns = _feuille(r.nomenclature, "NOMENC SOUDAGE")
+    assert ns[1][4:8] == ("S/2678-198-P1", 2, "Unité(S/2678-198-P1)", "A/2678-198-P1")
+    nf = _feuille(r.nomenclature, "NOMENC FINITION")
+    assert nf[1][:2] == (2678, 198) and nf[1][7] == "S/2678-198-P1"
+    npt = _feuille(r.nomenclature, "NOMENC PEINTURE")
+    assert npt[1][2] == "2678/6-Peinture" and npt[1][7] == "F/2678-198-P1"
+    assert r.alertes == []
+
+
+def test_parametres_forces():
+    r = traiter(faux_of(), code_projet="9999", source="7", refs=REFS)
+    assert _feuille(r.nomenclature, "NOMENC SOUDAGE")[1][0] == 9999
+
+
+def test_fichier_invalide():
+    with pytest.raises(ErreurOF):
+        traiter(b"pas un excel", refs=REFS)
+
+
+def test_of_reel_si_present():
+    src = Path(__file__).resolve().parents[3] / "Ordre de fabrication  OF;0198-Rev 00.xlsx"
+    if not src.exists():
+        pytest.skip("OF d'exemple absent")
+    r = traiter(src.read_bytes())
+    assert r.compte_produit["D/"] == 82 and r.compte_produit["A/"] == 37
+    assert r.compte_nomenclature["lignes_assemblage"] == 124
+    assert r.compte_nomenclature["reperes_uniques"] == 12
+    assert r.alertes == []
+
+
+def test_repere_unique_coupe_vers_soudage():
+    wb = load_workbook(io.BytesIO(faux_of()))
+    ws = wb["Liste Assemblage"]
+    ws.append(["2678-198-CVT1", "CVT", 1, None, 1399, 0.3, 7.6, 7.6, None])
+    from openpyxl.styles import PatternFill
+    for c in ws[ws.max_row]:
+        c.fill = PatternFill("solid", fgColor="FFC0C0C0")
+    ws.append(["2678-198-CVT1", "L60*6", 1, "S235JR", 1399, 0.3, 7.6, 7.6, "CVT"])
+    f = io.BytesIO()
+    wb.save(f)
+    r = traiter(f.getvalue(), refs=REFS)
+    lite = [l[0] for l in _feuille(r.nomenclature, "LITE ASSEMBLAGE")[1:]]
+    assert "2678-198-CVT1" not in lite
+    soud = _feuille(r.nomenclature, "LISTE DES REPERE SOUDAGE")
+    assert soud[2][3:5] == ("2678-198-CVT1", "CVT") and soud[3][3:5] == ("2678-198-CVT1", "L60*6")
+    assert [l[:2] for l in soud[1:] if l[0]][-1] == ("2678-198-CVT1", 1)
+    peint = _feuille(r.nomenclature, "NOMENC PEINTURE")[1:]
+    assert peint[-1][4] == "P/2678-198-CVT1" and peint[-1][2] == "2678/2-Débitage"
+    assert peint[0][2] == "2678/6-Peinture"
+    assert all(l[7] != "D/2678-198-CVT1" for l in _feuille(r.nomenclature, "ASSEMBLAGE NOMENC")[1:])
+
+
+def test_lite_assemblage_sans_lignes_grises():
+    r = traiter(faux_of(), refs=REFS)
+    lite = _feuille(r.nomenclature, "LITE ASSEMBLAGE")[1:]
+    assert [l[0] for l in lite] == ["198-PF17", "198-PL9"]
+    assert lite[0][10:12] == ("2678-198-P1", 2) and lite[1][10] is None
+
+
+def test_reperes_soudage_depuis_k_l_tries_z_a():
+    wb = load_workbook(io.BytesIO(faux_of()))
+    ws = wb["Liste Assemblage"]
+    ws.append(["2678-198-B1", "BRACON", 3, None, 1207, 0.7, 21.5, 64.5, None])
+    ws.append(["198-PF36", "HEA100", 3, "S235JR", 1203, 0.7, 20.1, 60.3, "BRACON"])
+    f = io.BytesIO()
+    wb.save(f)
+    r = traiter(f.getvalue(), refs=REFS)
+    soud = [l[:2] for l in _feuille(r.nomenclature, "LISTE DES REPERE SOUDAGE")[1:] if l[0]]
+    assert soud == [("2678-198-P1", 2), ("2678-198-B1", 3)]
