@@ -685,7 +685,8 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
          "Composants/UdM", "Type d'opération"],
         nomenc_deb, extra_lignes=1,
     )
-    ws["L1"], ws["M1"], ws["L2"], ws["M2"] = "PROJET", code, "OF", source
+    ws["L1"], ws["M1"] = "PROJET", code
+    ws["L2"], ws["M2"] = f"OF {source}", None  # « OF 241 » dans une seule cellule
 
     entetes_std = ["Code Projet", "Emplacement des composants", "Emplacements des produit finis", "Source",
                    "Produit", "Quantité", "Unité de mesure du produit", "Composants/Produit",
