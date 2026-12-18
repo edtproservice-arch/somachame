@@ -29,6 +29,23 @@ puis ouvrir http://localhost:8000 (FastAPI sert l'interface construite).
 
 Développement de l'interface : lancer le backend, puis `cd frontend; npm run dev` → http://localhost:5180.
 
+## Application de bureau (Tauri)
+
+L'application Windows embarque le moteur Python : rien à installer sur le poste
+de l'utilisateur (ni Python, ni Node). Elle lance le moteur en arrière-plan sur
+un port local et l'arrête quand on la ferme. « Télécharger » ouvre la fenêtre
+« Enregistrer sous » de Windows.
+
+Construire l'installeur (Rust et la cible `x86_64-pc-windows-msvc` requis) :
+
+```powershell
+.\construire-bureau.ps1
+```
+
+L'installeur est créé dans `frontend\src-tauri\target\release\bundle\nsis\`.
+Pour développer : `cd frontend; npm run desktop:dev` (le moteur doit avoir été
+construit une fois par le script ci-dessus).
+
 ## En ligne de commande (sans interface)
 
 ```powershell

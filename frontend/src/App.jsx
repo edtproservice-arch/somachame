@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Boxes,
@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { Toaster } from '@/components/ui/sonner';
-import { convertir, telecharger } from '@/lib/api';
+import { convertir, estBureau, preparer, telecharger } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 export default function App() {
@@ -26,6 +26,11 @@ export default function App() {
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState('');
   const [resultat, setResultat] = useState(null);
+
+  // Application de bureau : lancer l'attente du moteur Python dès l'ouverture.
+  useEffect(() => {
+    preparer();
+  }, []);
 
   async function lancer() {
     if (!fichier) return;
@@ -235,7 +240,8 @@ function Sortie({ titre, icone: Icone, sortie, compteurs }) {
   async function recuperer() {
     setCharge(true);
     try {
-      telecharger(sortie.contenu, sortie.nom);
+      const chemin = await telecharger(sortie.contenu, sortie.nom);
+      if (estBureau && chemin) toast.success('Fichier enregistré', { description: chemin });
     } catch (e) {
       toast.error('Téléchargement impossible', { description: e.message });
     } finally {

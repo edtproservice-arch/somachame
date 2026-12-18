@@ -4,3 +4,4 @@ backend/tests/
 **/node_modules/
 frontend/dist/
 .pytest_cache/
+frontend/src-tauri/

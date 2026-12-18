@@ -1,4 +1,42 @@
-/** Appels à l'API Python (FastAPI). */
+/**
+ * Appels à l'API Python (FastAPI).
+ *
+ * Site web : l'API est sur la même origine (`/api/...`).
+ * Application de bureau (Tauri) : l'API est le moteur Python embarqué, lancé
+ * par l'application sur un port local ; on attend qu'il soit prêt.
+ */
+
+export const estBureau = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+let baseApi = null;
+
+async function base() {
+  if (!estBureau) return '';
+  if (!baseApi) {
+    baseApi = (async () => {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const url = await invoke('api_url');
+      // Le moteur met quelques secondes à démarrer.
+      for (let i = 0; i < 120; i++) {
+        try {
+          const r = await fetch(`${url}/api/categories`);
+          if (r.ok) return url;
+        } catch {
+          /* pas encore prêt */
+        }
+        await new Promise((ok) => setTimeout(ok, 500));
+      }
+      baseApi = null;
+      throw new Error("Le moteur de traitement n'a pas démarré. Relancez l'application.");
+    })();
+  }
+  return baseApi;
+}
+
+/** À l'ouverture de l'application de bureau : démarre l'attente du moteur. */
+export function preparer() {
+  return base().catch(() => {});
+}
 
 async function erreurDe(reponse) {
   try {
@@ -15,9 +53,10 @@ export async function convertir({ fichier, codeProjet, source, categorie }) {
   donnees.append('code_projet', codeProjet ?? '');
   donnees.append('source', source ?? '');
   donnees.append('categorie', categorie ?? '');
+  const adresse = await base();
   let reponse;
   try {
-    reponse = await fetch('/api/convertir', { method: 'POST', body: donnees });
+    reponse = await fetch(`${adresse}/api/convertir`, { method: 'POST', body: donnees });
   } catch {
     throw new Error('Le serveur Python est injoignable. Lancez-le puis réessayez.');
   }
@@ -26,7 +65,7 @@ export async function convertir({ fichier, codeProjet, source, categorie }) {
 }
 
 export async function categories() {
-  const r = await fetch('/api/categories');
+  const r = await fetch(`${await base()}/api/categories`);
   if (!r.ok) throw new Error(await erreurDe(r));
   return r.json();
 }
@@ -37,7 +76,12 @@ export async function categories() {
  */
 const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-export function telecharger(contenuBase64, nom) {
+export async function telecharger(contenuBase64, nom) {
+  if (estBureau) {
+    // Fenêtre « Enregistrer sous » de Windows ; null si annulé.
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('enregistrer', { nom, contenu: contenuBase64 });
+  }
   const binaire = atob(contenuBase64);
   const octets = new Uint8Array(binaire.length);
   for (let i = 0; i < binaire.length; i++) octets[i] = binaire.charCodeAt(i);
@@ -49,4 +93,5 @@ export function telecharger(contenuBase64, nom) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return nom;
 }

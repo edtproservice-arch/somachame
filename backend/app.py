@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -29,6 +30,13 @@ from traitement import CATEGORIES, ErreurOF, charger_referentiel, traiter
 TAILLE_MAX = 4 * 1024 * 1024
 
 app = FastAPI(title="SOMACHAME — Convertisseur OF")
+# Application de bureau : l'interface (origine tauri) appelle le moteur local.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://tauri.localhost", "tauri://localhost", "http://localhost:5180"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
 REFERENTIEL = charger_referentiel()  # lu une fois par instance : ~940 lignes
 
 
