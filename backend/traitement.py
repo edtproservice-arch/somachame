@@ -335,7 +335,8 @@ def _formes_profil(profil: str) -> set[str]:
     return formes
 
 
-def composant_debitage(ligne: Ligne, refs: list[RefArticle]) -> tuple[str, bool]:
+def composant_debitage(ligne: Ligne, refs: list[RefArticle],
+                       manuelles: dict[str, str] | None = None) -> tuple[str, bool]:
     """Matière première d'un repère de débitage, et si elle a été trouvée.
 
     Tôle  : « TN-ee » (épaisseur sur deux chiffres, comme le référentiel :
@@ -348,12 +349,36 @@ def composant_debitage(ligne: Ligne, refs: list[RefArticle]) -> tuple[str, bool]
         ep = dim[0] if dim else ligne.profil[2:4].rstrip("*")
         ep_txt = f"{ep:02d}" if isinstance(ep, int) else str(ep)
         return f"TN-{ep_txt}", True
+    if manuelles and _norm(ligne.profil) in manuelles:  # saisie dans l'interface
+        return manuelles[_norm(ligne.profil)], True
     formes = _formes_profil(ligne.profil)
     candidats = [r for r in refs if _norm(r.designation) in formes]
     if not candidats:
         return ligne.profil, False
     meme_nuance = [r for r in candidats if _norm(r.nuance) == _norm(ligne.qualite)]
     return (meme_nuance or candidats)[0].ref, True
+
+
+def suggestions_ref(profil: str, refs: list[RefArticle], nb: int = 8) -> list[dict]:
+    """Références proches d'un profil absent de REF, pour aider la saisie.
+
+    Même famille (lettres de tête, ex. « ROND » pour ROND18), classées par
+    écart de dimension : ROND16 et ROND20 avant ROND10.
+    """
+    m = re.match(r"^([a-z]+)\s*(\d+(?:[.,]\d+)?)?", _norm(profil))
+    if not m:
+        return []
+    famille, dim = m.group(1), _nombre(m.group(2)) if m.group(2) else None
+    vus, trouves = set(), []
+    for r in refs:
+        d = re.match(r"^([a-z]+)\s*(\d+(?:[.,]\d+)?)?", _norm(r.designation))
+        if not d or d.group(1) != famille or r.ref in vus:
+            continue
+        vus.add(r.ref)
+        ecart = abs(_nombre(d.group(2)) - dim) if (dim is not None and d.group(2)) else 1e9
+        trouves.append((ecart, r))
+    trouves.sort(key=lambda x: x[0])
+    return [{"ref": r.ref, "designation": r.designation, "nuance": r.nuance} for _, r in trouves[:nb]]
 
 
 def surface_ou_longueur_totale(ligne: Ligne):
@@ -512,7 +537,8 @@ def construire_canva_produit(of: DonneesOF, p: Parametres) -> tuple[bytes, dict]
     return _octets(wb), compte
 
 
-def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefArticle]) -> tuple[bytes, dict, list[str]]:
+def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefArticle],
+                                  manuelles: dict[str, str] | None = None) -> tuple[bytes, dict, list[str], list[dict]]:
     wb = load_workbook(CANEVAS_NOMENCLATURE)
     code = _nombre(p.code_projet)
     source = _nombre(p.source)
@@ -522,11 +548,11 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
     # LITE DEBITAGE : la liste et ses colonnes calculées
     ws = wb["LITE DEBITAGE"]
     lite_deb, nomenc_deb = [], []
-    introuvables = set()
+    introuvables: dict[str, list[Ligne]] = {}
     for l in of.debitage:
-        comp, trouve = composant_debitage(l, refs)
+        comp, trouve = composant_debitage(l, refs, manuelles)
         if not trouve:
-            introuvables.add(l.profil)
+            introuvables.setdefault(l.profil, []).append(l)
         dim = _dimensions_tole(l.profil) if _est_tole(l.profil) else None
         larg = dim[1] if dim else l.long
         composant = comp if _est_tole(l.profil) else l.profil
@@ -545,8 +571,16 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
          "Colonne1", "SEPARATION", "LARG", "SURFACE/LONG TOTAL", "Composant", "Composant2"],
         lite_deb,
     )
+    refs_manquantes = []
     for prof in sorted(introuvables):
         alertes.append(f"Profil « {prof} » absent du référentiel REF : composant laissé tel quel.")
+        lignes = introuvables[prof]
+        refs_manquantes.append({
+            "profil": prof,
+            "nuances": sorted({l.qualite for l in lignes if l.qualite}),
+            "reperes": [l.repere for l in lignes],
+            "suggestions": suggestions_ref(prof, refs),
+        })
 
     # LITE ASSEMBLAGE : entêtes repérées, puis reportées sur la 1re pièce
     groupes = groupes_assemblage(of.assemblage)
@@ -697,7 +731,7 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
         "finition": len(reperes),
         "peinture": len(reperes),
     }
-    return _octets(wb), compte, alertes
+    return _octets(wb), compte, alertes, refs_manquantes
 
 
 # ───────────────────────────── Point d'entrée ─────────────────────────────
@@ -712,6 +746,7 @@ class Resultat:
     compte_produit: dict
     compte_nomenclature: dict
     alertes: list[str]
+    manquants: list[dict] = field(default_factory=list)  # profils absents de REF
 
     @property
     def suffixe(self) -> str:
@@ -719,7 +754,8 @@ class Resultat:
 
 
 def traiter(contenu: bytes, code_projet: str = "", source: str = "", categorie: str = "",
-            refs: list[RefArticle] | None = None) -> Resultat:
+            refs: list[RefArticle] | None = None, refs_manuelles: dict[str, str] | None = None) -> Resultat:
+    """refs_manuelles : {profil: référence} saisis pour les profils absents de REF."""
     of = lire_of(contenu)
     p = Parametres(
         code_projet=(code_projet or of.code_affaire).strip(),
@@ -732,8 +768,9 @@ def traiter(contenu: bytes, code_projet: str = "", source: str = "", categorie: 
         raise ErreurOF("N° d'OF introuvable dans DONNEES (N° OF) : renseignez-le.")
     refs = refs if refs is not None else charger_referentiel()
     produit, cp = construire_canva_produit(of, p)
-    nomenc, cn, alertes = construire_canva_nomenclature(of, p, refs)
-    return Resultat(of, p, produit, nomenc, cp, cn, alertes)
+    manuelles = {_norm(k): v.strip() for k, v in (refs_manuelles or {}).items() if v and v.strip()}
+    nomenc, cn, alertes, manquants = construire_canva_nomenclature(of, p, refs, manuelles)
+    return Resultat(of, p, produit, nomenc, cp, cn, alertes, manquants)
 
 
 if __name__ == "__main__":

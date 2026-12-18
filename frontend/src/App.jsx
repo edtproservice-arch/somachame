@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  KeyRound,
   Loader2,
   RotateCcw,
   Upload,
@@ -16,6 +17,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Toaster } from '@/components/ui/sonner';
 import { convertir, estBureau, preparer, telecharger } from '@/lib/api';
@@ -26,19 +28,22 @@ export default function App() {
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState('');
   const [resultat, setResultat] = useState(null);
+  // Références saisies pour les profils absents de REF : { profil: référence }
+  const [refsSaisies, setRefsSaisies] = useState({});
 
   // Application de bureau : lancer l'attente du moteur Python dès l'ouverture.
   useEffect(() => {
     preparer();
   }, []);
 
-  async function lancer() {
+  async function lancer(refsManuelles = refsSaisies) {
     if (!fichier) return;
     setEnCours(true);
     setErreur('');
     try {
-      const r = await convertir({ fichier });
+      const r = await convertir({ fichier, refsManuelles });
       setResultat(r);
+      setRefsSaisies(refsManuelles);
       toast.success('Canevas générés', { description: `Traitement Python en ${r.duree_ms} ms` });
     } catch (e) {
       setErreur(e.message);
@@ -51,6 +56,7 @@ export default function App() {
   function recommencer() {
     setFichier(null);
     setResultat(null);
+    setRefsSaisies({});
     setErreur('');
   }
 
@@ -84,7 +90,7 @@ export default function App() {
             <CardDescription>Classeur .xlsx avec les feuilles DONNEES, Liste Expédition, Liste Assemblage et Liste Débitage.</CardDescription>
           </CardHeader>
           <CardContent>
-            <ZoneDepot fichier={fichier} onFichier={(f) => { setFichier(f); setResultat(null); setErreur(''); }} desactive={enCours} />
+            <ZoneDepot fichier={fichier} onFichier={(f) => { setFichier(f); setResultat(null); setErreur(''); setRefsSaisies({}); }} desactive={enCours} />
 
           </CardContent>
           <CardFooter className="justify-end gap-2">
@@ -93,7 +99,7 @@ export default function App() {
                 <RotateCcw /> Recommencer
               </Button>
             )}
-            <Button onClick={lancer} disabled={!fichier || enCours}>
+            <Button onClick={() => lancer()} disabled={!fichier || enCours}>
               {enCours ? <Loader2 className="animate-spin" /> : <Workflow />}
               {enCours ? 'Traitement…' : 'Générer les canevas'}
             </Button>
@@ -108,7 +114,14 @@ export default function App() {
           </Alert>
         )}
 
-        {resultat && <Resultat r={resultat} />}
+        {resultat && (
+          <Resultat
+            r={resultat}
+            refsSaisies={refsSaisies}
+            enCours={enCours}
+            onAppliquer={(refs) => lancer({ ...refsSaisies, ...refs })}
+          />
+        )}
       </main>
     </div>
   );
@@ -160,8 +173,10 @@ function ZoneDepot({ fichier, onFichier, desactive }) {
   );
 }
 
-function Resultat({ r }) {
+function Resultat({ r, refsSaisies, enCours, onAppliquer }) {
   const of = r.of;
+  // Les profils absents de REF ont leur propre carte de saisie.
+  const alertes = r.alertes.filter((a) => !a.includes('absent du référentiel REF'));
   const infos = [
     ['Client', of.client],
     ['Projet', of.projet],
@@ -197,13 +212,22 @@ function Resultat({ r }) {
         </CardContent>
       </Card>
 
-      {r.alertes.length > 0 && (
+      {(r.manquants?.length > 0 || Object.keys(refsSaisies).length > 0) && (
+        <RefsManquantes
+          manquants={r.manquants ?? []}
+          refsSaisies={refsSaisies}
+          enCours={enCours}
+          onAppliquer={onAppliquer}
+        />
+      )}
+
+      {alertes.length > 0 && (
         <Alert className="border-warning/50 bg-warning/10">
           <AlertTriangle className="size-4 text-warning" />
           <AlertTitle>À vérifier avant l'import</AlertTitle>
           <AlertDescription>
             <ul className="list-disc space-y-1 pl-4">
-              {r.alertes.map((a) => <li key={a}>{a}</li>)}
+              {alertes.map((a) => <li key={a}>{a}</li>)}
             </ul>
           </AlertDescription>
         </Alert>
@@ -231,6 +255,107 @@ function Resultat({ r }) {
         />
       </div>
     </div>
+  );
+}
+
+/** Saisie de la référence REF des profils absents du référentiel, puis régénération. */
+function RefsManquantes({ manquants, refsSaisies, enCours, onAppliquer }) {
+  const [valeurs, setValeurs] = useState({});
+  const remplis = Object.fromEntries(
+    Object.entries(valeurs).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v),
+  );
+  const nbRemplis = Object.keys(remplis).length;
+
+  function appliquer(e) {
+    e.preventDefault();
+    if (nbRemplis) onAppliquer(remplis);
+  }
+
+  return (
+    <Card className="border-warning/50">
+      <CardHeader className="space-y-1">
+        <div className="flex items-center gap-2">
+          <KeyRound className="size-4 text-warning" />
+          <CardTitle className="text-base">
+            {manquants.length > 0 ? 'Références manquantes dans REF' : 'Références saisies'}
+          </CardTitle>
+        </div>
+        {manquants.length > 0 && (
+          <CardDescription>
+            Ces profils n'existent pas dans la feuille REF. Saisissez leur référence article Odoo,
+            puis régénérez : elle sera utilisée comme composant dans DEBITAGE NOMENC.
+          </CardDescription>
+        )}
+      </CardHeader>
+      <form onSubmit={appliquer}>
+        <CardContent className="space-y-4">
+          {manquants.map((m) => (
+            <div key={m.profil} className="grid gap-2 sm:grid-cols-[minmax(0,14rem)_1fr] sm:items-start">
+              <div className="min-w-0 pt-1.5">
+                <p className="font-medium">{m.profil}</p>
+                <p className="truncate text-xs text-muted-foreground" title={m.reperes.join(', ')}>
+                  {[m.nuances.join(', '), `${m.reperes.length} repère${m.reperes.length > 1 ? 's' : ''}`]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Input
+                  value={valeurs[m.profil] ?? ''}
+                  onChange={(e) => setValeurs((v) => ({ ...v, [m.profil]: e.target.value }))}
+                  placeholder={m.suggestions[0] ? `ex. ${m.suggestions[0].ref}` : 'Référence article'}
+                  list={`sugg-${m.profil}`}
+                  aria-label={`Référence REF pour ${m.profil}`}
+                  disabled={enCours}
+                />
+                <datalist id={`sugg-${m.profil}`}>
+                  {m.suggestions.map((sg) => (
+                    <option key={sg.ref} value={sg.ref}>{`${sg.designation} — ${sg.nuance}`}</option>
+                  ))}
+                </datalist>
+                {m.suggestions.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs text-muted-foreground">Proches :</span>
+                    {m.suggestions.slice(0, 6).map((sg) => (
+                      <button
+                        key={sg.ref}
+                        type="button"
+                        disabled={enCours}
+                        onClick={() => setValeurs((v) => ({ ...v, [m.profil]: sg.ref }))}
+                        title={`${sg.designation} — ${sg.nuance}`}
+                        className="rounded-md border px-2 py-0.5 text-xs transition-colors hover:bg-muted disabled:opacity-50"
+                      >
+                        {sg.ref}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+
+          {Object.keys(refsSaisies).length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-sm">
+              <CheckCircle2 className="size-4 text-primary" />
+              <span className="text-muted-foreground">Appliquées :</span>
+              {Object.entries(refsSaisies).map(([p, ref]) => (
+                <Badge key={p} variant="secondary" className="font-normal">
+                  {p} → {ref}
+                </Badge>
+              ))}
+            </div>
+          )}
+        </CardContent>
+        {manquants.length > 0 && (
+          <CardFooter className="justify-end">
+            <Button type="submit" disabled={!nbRemplis || enCours}>
+              {enCours ? <Loader2 className="size-4 animate-spin" /> : <RotateCcw className="size-4" />}
+              Appliquer et régénérer
+            </Button>
+          </CardFooter>
+        )}
+      </form>
+    </Card>
   );
 }
 

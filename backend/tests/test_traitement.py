@@ -1,4 +1,7 @@
 import io
+
+import openpyxl
+import traitement
 import sys
 from pathlib import Path
 
@@ -149,3 +152,21 @@ def test_reperes_soudage_depuis_k_l_tries_z_a():
     r = traiter(f.getvalue(), refs=REFS)
     soud = [l[:2] for l in _feuille(r.nomenclature, "LISTE DES REPERE SOUDAGE")[1:] if l[0]]
     assert soud == [("2678-198-P1", 2), ("2678-198-B1", 3)]
+
+
+def test_reference_saisie_pour_profil_absent():
+    """Un profil absent de REF est signalé avec des suggestions ; la référence
+    saisie dans l'interface est alors utilisée comme composant."""
+    of = Path("D:/SOMACHAME/Ordre de fabrication  OF;0198-Rev 00.xlsx")
+    if not of.exists():
+        pytest.skip("OF réel absent")
+    refs = [x for x in traitement.charger_referentiel() if x.designation != "HEA100"]
+    r = traitement.traiter(of.read_bytes(), refs=refs)
+    m = next(x for x in r.manquants if x["profil"] == "HEA100")
+    assert m["reperes"] and m["suggestions"][0]["designation"].startswith("HEA")
+
+    r2 = traitement.traiter(of.read_bytes(), refs=refs, refs_manuelles={"HEA100": "MA-REF"})
+    assert not any(x["profil"] == "HEA100" for x in r2.manquants)
+    ws = openpyxl.load_workbook(io.BytesIO(r2.nomenclature))["DEBITAGE NOMENC"]
+    composants = {row[7] for row in ws.iter_rows(min_row=2, values_only=True)}
+    assert "[MA-REF]" in composants

@@ -16,6 +16,7 @@ Vercel, c'est le CDN qui le sert (voir vercel.json).
 from __future__ import annotations
 
 import base64
+import json
 import time
 from pathlib import Path
 
@@ -51,6 +52,7 @@ async def convertir(
     code_projet: str = Form(""),
     source: str = Form(""),
     categorie: str = Form(""),
+    refs_manuelles: str = Form(""),  # JSON {profil: référence} saisi pour les profils absents de REF
 ):
     if not (fichier.filename or "").lower().endswith((".xlsx", ".xlsm")):
         raise HTTPException(400, "Déposez un classeur Excel .xlsx (l'Ordre de Fabrication).")
@@ -58,9 +60,17 @@ async def convertir(
     if len(contenu) > TAILLE_MAX:
         raise HTTPException(413, "Fichier trop volumineux (4 Mo maximum).")
 
+    try:
+        manuelles = json.loads(refs_manuelles) if refs_manuelles.strip() else {}
+        if not isinstance(manuelles, dict):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(400, "Références saisies illisibles.") from None
+
     debut = time.perf_counter()
     try:
-        r = traiter(contenu, code_projet, source, categorie, refs=REFERENTIEL)
+        r = traiter(contenu, code_projet, source, categorie, refs=REFERENTIEL,
+                    refs_manuelles={str(k): str(v) for k, v in manuelles.items()})
     except ErreurOF as e:
         raise HTTPException(422, str(e)) from e
     duree = time.perf_counter() - debut
@@ -88,6 +98,7 @@ async def convertir(
             "contenu": base64.b64encode(r.nomenclature).decode("ascii"),
         },
         "alertes": r.alertes,
+        "manquants": r.manquants,
     }
 
 

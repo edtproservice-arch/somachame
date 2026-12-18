@@ -47,12 +47,14 @@ async function erreurDe(reponse) {
   }
 }
 
-export async function convertir({ fichier, codeProjet, source, categorie }) {
+export async function convertir({ fichier, codeProjet, source, categorie, refsManuelles }) {
   const donnees = new FormData();
   donnees.append('fichier', fichier);
   donnees.append('code_projet', codeProjet ?? '');
   donnees.append('source', source ?? '');
   donnees.append('categorie', categorie ?? '');
+  // Références saisies pour les profils absents de REF : { profil: référence }
+  donnees.append('refs_manuelles', JSON.stringify(refsManuelles ?? {}));
   const adresse = await base();
   let reponse;
   try {
