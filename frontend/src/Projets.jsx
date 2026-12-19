@@ -1,25 +1,44 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Briefcase, FileSpreadsheet, Loader2, Search, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  Briefcase,
+  ChevronDown,
+  FileSpreadsheet,
+  LayoutGrid,
+  List,
+  Loader2,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { estBureau, fichierProjet, listerProjets, supprimerProjet, telecharger } from '@/lib/api';
+import { cn } from '@/lib/utils';
 
-const dateFr = (iso) =>
-  iso
-    ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
-    : '—';
+const dateCourte = (iso) =>
+  iso ? new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 
-/** Page « Projets » : les OF convertis, regroupés par code affaire. */
-export default function Projets() {
+const FICHIERS = [
+  ['of', 'OF'],
+  ['produit', 'Produit'],
+  ['nomenclature', 'Nomenclature'],
+];
+
+/** Page « Projets » (accueil) : affaires en cartes, puis les OF en table ou en galerie. */
+export default function Projets({ onImporter }) {
   const [recherche, setRecherche] = useState('');
   const [donnees, setDonnees] = useState(null);
-  const [erreur, setErreur] = useState(null); // { status, message }
+  const [erreur, setErreur] = useState(null);
   const [charge, setCharge] = useState(true);
+  const [affaire, setAffaire] = useState(null); // filtre : code affaire choisi
+  const [vue, setVue] = useState(() => localStorage.getItem('somachame-vue-projets') || 'table');
 
   const charger = useCallback(async (q) => {
     setCharge(true);
@@ -33,39 +52,32 @@ export default function Projets() {
     }
   }, []);
 
-  // Recherche avec un court délai pendant la frappe.
   useEffect(() => {
     const t = setTimeout(() => charger(recherche), recherche ? 300 : 0);
     return () => clearTimeout(t);
   }, [recherche, charger]);
 
+  useEffect(() => localStorage.setItem('somachame-vue-projets', vue), [vue]);
+
+  const projets = useMemo(() => donnees?.projets ?? [], [donnees]);
   const groupes = useMemo(() => {
     const g = new Map();
-    for (const p of donnees?.projets ?? []) {
+    for (const p of projets) {
       if (!g.has(p.code_affaire)) g.set(p.code_affaire, []);
       g.get(p.code_affaire).push(p);
     }
     return [...g.entries()];
-  }, [donnees]);
+  }, [projets]);
+  const visibles = affaire ? projets.filter((p) => p.code_affaire === affaire) : projets;
+  const afficherEtat = donnees?.base === 'poste' && !!donnees?.synchro?.active;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end gap-4">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Projets</h1>
-          <p className="text-sm text-muted-foreground">
-            Chaque OF converti est enregistré avec son fichier et ses deux canevas.
-          </p>
-        </div>
-        <div className="relative ml-auto w-full sm:w-72">
-          <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={recherche}
-            onChange={(e) => setRecherche(e.target.value)}
-            placeholder="Code affaire, OF, client…"
-            className="pl-8"
-          />
-        </div>
+    <div className="space-y-8">
+      <div className="space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight">Projets</h1>
+        <p className="text-sm text-muted-foreground">
+          Chaque OF converti est enregistré avec son fichier et ses deux canevas, regroupé par affaire.
+        </p>
       </div>
 
       {erreur ? (
@@ -74,71 +86,173 @@ export default function Projets() {
           <AlertTitle>Projets indisponibles</AlertTitle>
           <AlertDescription>{erreur.message}</AlertDescription>
         </Alert>
+      ) : charge && !donnees ? (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" /> Chargement…
+        </div>
       ) : (
         <>
-          {charge && !donnees ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Chargement…
+          {groupes.length > 0 && (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {groupes.map(([code, liste]) => (
+                <CarteAffaire
+                  key={code}
+                  code={code}
+                  projets={liste}
+                  active={affaire === code}
+                  onClick={() => setAffaire((a) => (a === code ? null : code))}
+                />
+              ))}
             </div>
-          ) : groupes.length === 0 ? (
-            <Card>
-              <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                {recherche ? 'Aucun projet ne correspond à la recherche.' : 'Aucun projet enregistré pour le moment.'}
-              </CardContent>
-            </Card>
-          ) : (
-            groupes.map(([code, liste]) => (
-              <Affaire
-                key={code}
-                code={code}
-                projets={liste}
-                base={donnees.base}
-                synchroActive={!!donnees.synchro?.active}
-                onChange={() => charger(recherche)}
-              />
-            ))
           )}
+
+          <div className="space-y-4">
+            <BarreOutils
+              affaire={affaire}
+              onTous={() => setAffaire(null)}
+              vue={vue}
+              setVue={setVue}
+              recherche={recherche}
+              setRecherche={setRecherche}
+              onImporter={onImporter}
+            />
+
+            {visibles.length === 0 ? (
+              <Card className="flex flex-col items-center gap-3 py-12 text-center">
+                <div className="flex size-11 items-center justify-center rounded-lg bg-muted">
+                  <FileSpreadsheet className="size-5 text-muted-foreground" />
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  {recherche ? 'Aucun projet ne correspond à la recherche.' : 'Aucun projet enregistré pour le moment.'}
+                </p>
+                {!recherche && (
+                  <Button size="sm" onClick={onImporter}>
+                    <Upload /> Importer un OF
+                  </Button>
+                )}
+              </Card>
+            ) : vue === 'galerie' ? (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {visibles.map((p) => (
+                  <CarteProjet key={p.cle} p={p} afficherEtat={afficherEtat} onChange={() => charger(recherche)} />
+                ))}
+              </div>
+            ) : (
+              <TableProjets projets={visibles} afficherEtat={afficherEtat} onChange={() => charger(recherche)} />
+            )}
+          </div>
         </>
       )}
     </div>
   );
 }
 
-function Affaire({ code, projets, base, synchroActive, onChange }) {
+/** Carte d'affaire : feuilles d'OF disposées en éventail, comme un classeur. */
+function CarteAffaire({ code, projets, active, onClick }) {
   const client = projets.find((p) => p.client)?.client;
-  const projet = projets.find((p) => p.projet)?.projet;
+  const apercu = projets.slice(0, 3);
+  const reste = projets.length - apercu.length;
+  const angles = { 1: [0], 2: [-4, 4], 3: [-6, 0, 6] }[apercu.length];
+  const depart = { 1: 3.5, 2: 1.75, 3: 0 }[apercu.length];
+
   return (
-    <Card className="overflow-hidden">
-      <div className="flex flex-wrap items-center gap-3 border-b bg-muted/40 px-5 py-3">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-          <Briefcase className="size-4" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold">Affaire {code}</h2>
-          <p className="truncate text-xs text-muted-foreground">
-            {[client, projet].filter(Boolean).join(' · ') || 'Client non renseigné'}
-          </p>
-        </div>
-        <Badge variant="outline" className="bg-background font-normal">
-          {projets.length} OF
-        </Badge>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        'group relative flex h-48 items-stretch overflow-hidden rounded-xl border bg-card text-left transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        active && 'border-primary ring-1 ring-primary',
+      )}
+    >
+      <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 py-6 pl-6 pr-2">
+        <Briefcase className="mb-2 size-6 text-primary" strokeWidth={1.75} />
+        <span className="whitespace-nowrap text-xl font-medium tracking-tight">Affaire {code}</span>
+        <span className="truncate text-sm text-muted-foreground">
+          {projets.length} OF{client ? ` · ${client}` : ''}
+        </span>
       </div>
-      <ul className="divide-y">
-        {projets.map((p) => (
-          <LigneProjet key={p.cle} p={p} base={base} synchroActive={synchroActive} onChange={onChange} />
+
+      <div className="relative mr-6 w-[11.5rem] shrink-0" aria-hidden>
+        {apercu.map((p, i) => (
+          <div
+            key={p.cle}
+            className="absolute top-7 flex h-32 w-[5.5rem] flex-col rounded-lg border bg-background p-2 shadow-sm transition-transform duration-200 group-hover:-translate-y-1"
+            style={{ left: `${depart + i * 3.5}rem`, rotate: `${angles[i]}deg` }}
+          >
+            <FileSpreadsheet className="size-4 text-primary" />
+            <span className="mt-2 text-xs font-semibold">OF {p.num_of}</span>
+            <span className="line-clamp-3 text-[10px] leading-tight text-muted-foreground">{p.designation}</span>
+            <span className="mt-auto space-y-1">
+              <span className="block h-1 w-full rounded bg-muted" />
+              <span className="block h-1 w-2/3 rounded bg-muted" />
+            </span>
+          </div>
         ))}
-      </ul>
-    </Card>
+        {reste > 0 && <span className="absolute -right-2 bottom-3 text-sm font-medium">+ {reste}</span>}
+      </div>
+
+      <ChevronDown
+        className={cn(
+          'absolute right-4 top-4 size-5 text-muted-foreground transition-transform',
+          active && 'rotate-180 text-primary',
+        )}
+      />
+    </button>
   );
 }
 
-const FICHIERS = [
-  ['of', 'OF'],
-  ['produit', 'Produit'],
-  ['nomenclature', 'Nomenclature'],
-];
+function BarreOutils({ affaire, onTous, vue, setVue, recherche, setRecherche, onImporter }) {
+  const vues = [
+    ['table', 'Table', List],
+    ['galerie', 'Galerie', LayoutGrid],
+  ];
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" variant={affaire ? 'ghost' : 'secondary'} onClick={onTous} className={cn(!affaire && 'border')}>
+        Tous
+      </Button>
+      {affaire && (
+        <Button size="sm" variant="secondary" className="border" onClick={onTous} title="Retirer le filtre">
+          Affaire {affaire} <X />
+        </Button>
+      )}
+      <span className="mx-1 h-6 w-px bg-border" aria-hidden />
+      <div className="flex rounded-md border p-0.5" role="group" aria-label="Affichage">
+        {vues.map(([id, libelle, Icone]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setVue(id)}
+            aria-pressed={vue === id}
+            className={cn(
+              'flex h-7 items-center gap-1.5 rounded px-2.5 text-sm text-muted-foreground transition-colors hover:text-foreground',
+              vue === id && 'bg-muted font-medium text-foreground',
+            )}
+          >
+            <Icone className="size-3.5" /> {libelle}
+          </button>
+        ))}
+      </div>
 
-function LigneProjet({ p, base, synchroActive, onChange }) {
+      <div className="relative ml-auto w-full sm:w-60">
+        <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={recherche}
+          onChange={(e) => setRecherche(e.target.value)}
+          placeholder="Rechercher…"
+          className="h-8 pl-8"
+        />
+      </div>
+      <Button size="sm" variant="outline" onClick={onImporter}>
+        <Upload /> Importer
+      </Button>
+    </div>
+  );
+}
+
+/** Téléchargement des fichiers d'un projet et suppression. */
+function useActions(p, onChange) {
   const [occupe, setOccupe] = useState('');
 
   async function recuperer(quoi) {
@@ -165,63 +279,148 @@ function LigneProjet({ p, base, synchroActive, onChange }) {
     }
   }
 
-  const infos = [dateFr(p.modifie_le), p.auteur, p.poste !== 'site' && p.poste].filter(Boolean);
+  return { occupe, recuperer, supprimer };
+}
 
+function BoutonsFichiers({ occupe, recuperer, compact }) {
+  return FICHIERS.map(([quoi, libelle]) => (
+    <Button
+      key={quoi}
+      size="sm"
+      variant="outline"
+      className={cn(compact && 'h-7 px-2 text-xs')}
+      onClick={() => recuperer(quoi)}
+      disabled={!!occupe}
+      title={`Télécharger : ${libelle}`}
+    >
+      {occupe === quoi ? <Loader2 className="animate-spin text-primary" /> : <FileSpreadsheet className="text-primary" />}
+      {libelle}
+    </Button>
+  ));
+}
+
+function BoutonSupprimer({ p, supprimer }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-3.5 transition-colors hover:bg-muted/30">
-      <div className="flex w-24 shrink-0 flex-col">
-        <span className="font-semibold tabular-nums">OF {p.num_of}</span>
+    <Button
+      size="icon"
+      variant="ghost"
+      className="size-8 text-muted-foreground hover:text-destructive"
+      onClick={supprimer}
+      title="Supprimer le projet"
+      aria-label={`Supprimer le projet OF ${p.num_of}`}
+    >
+      <Trash2 />
+    </Button>
+  );
+}
+
+function Etat({ p }) {
+  return p.en_attente ? (
+    <Badge variant="outline" className="border-transparent bg-warning/15 font-normal text-warning">En attente</Badge>
+  ) : (
+    <Badge variant="outline" className="border-transparent bg-primary/10 font-normal text-primary">Synchronisé</Badge>
+  );
+}
+
+function Titre({ p }) {
+  return (
+    <>
+      <p className="font-semibold">
+        OF {p.num_of}
         {p.revision !== '' && p.revision != null && (
-          <span className="text-xs text-muted-foreground">Rév. {p.revision}</span>
+          <span className="ml-1.5 text-xs font-normal text-muted-foreground">rév. {p.revision}</span>
         )}
-      </div>
+      </p>
+      <p className="truncate text-sm text-muted-foreground" title={p.designation}>
+        {p.designation || 'Sans désignation'}
+      </p>
+    </>
+  );
+}
 
-      <div className="min-w-48 flex-1">
-        <p className="truncate text-sm font-medium" title={p.designation}>
-          {p.designation || 'Sans désignation'}
-        </p>
-        <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-          {infos.map((t, i) => (
-            <span key={i} className="flex items-center gap-1.5">
-              {i > 0 && <span aria-hidden>·</span>}
-              {t}
-            </span>
+function TableProjets({ projets, afficherEtat, onChange }) {
+  return (
+    <div className="overflow-x-auto rounded-xl border">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/50 text-left text-xs uppercase tracking-wider text-muted-foreground">
+          <tr>
+            <th className="px-5 py-3 font-medium">Document</th>
+            <th className="px-4 py-3 font-medium">Affaire</th>
+            <th className="px-4 py-3 font-medium">Date</th>
+            <th className="px-4 py-3 font-medium">Par</th>
+            {afficherEtat && <th className="px-4 py-3 font-medium">État</th>}
+            <th className="px-5 py-3 text-right font-medium">Fichiers</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {projets.map((p) => (
+            <LigneProjet key={p.cle} p={p} afficherEtat={afficherEtat} onChange={onChange} />
           ))}
-          {base === 'poste' && synchroActive && (
-            <>
-              <span aria-hidden>·</span>
-              {p.en_attente ? (
-                <span className="text-warning">En attente d'envoi</span>
-              ) : (
-                <span className="text-primary">Synchronisé</span>
-              )}
-            </>
-          )}
-        </p>
-      </div>
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
-      <div className="flex items-center gap-1.5">
-        {FICHIERS.map(([quoi, libelle]) => (
-          <Button key={quoi} size="sm" variant="outline" onClick={() => recuperer(quoi)} disabled={!!occupe}>
-            {occupe === quoi ? (
-              <Loader2 className="animate-spin text-primary" />
-            ) : (
-              <FileSpreadsheet className="text-primary" />
-            )}
-            {libelle}
-          </Button>
-        ))}
-        <Button
-          size="icon"
-          variant="ghost"
-          className="size-8 text-muted-foreground hover:text-destructive"
-          onClick={supprimer}
-          title="Supprimer le projet"
-          aria-label={`Supprimer le projet OF ${p.num_of}`}
-        >
-          <Trash2 />
-        </Button>
+function LigneProjet({ p, afficherEtat, onChange }) {
+  const { occupe, recuperer, supprimer } = useActions(p, onChange);
+  return (
+    <tr className="transition-colors hover:bg-muted/30">
+      <td className="px-5 py-3">
+        <div className="flex items-center gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+            <FileSpreadsheet className="size-5 text-primary" />
+          </div>
+          <div className="min-w-0 max-w-72">
+            <Titre p={p} />
+          </div>
+        </div>
+      </td>
+      <td className="px-4 py-3">
+        <p className="font-medium">{p.code_affaire}</p>
+        {p.client && <p className="max-w-40 truncate text-xs text-muted-foreground">{p.client}</p>}
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{dateCourte(p.modifie_le)}</td>
+      <td className="px-4 py-3 text-muted-foreground">{p.auteur || '—'}</td>
+      {afficherEtat && (
+        <td className="px-4 py-3">
+          <Etat p={p} />
+        </td>
+      )}
+      <td className="px-5 py-3">
+        <div className="flex items-center justify-end gap-1.5">
+          <BoutonsFichiers occupe={occupe} recuperer={recuperer} />
+          <BoutonSupprimer p={p} supprimer={supprimer} />
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+function CarteProjet({ p, afficherEtat, onChange }) {
+  const { occupe, recuperer, supprimer } = useActions(p, onChange);
+  return (
+    <Card className="flex flex-col gap-3 p-5 transition-colors hover:border-primary/40">
+      <div className="flex items-start justify-between">
+        <div className="flex size-10 items-center justify-center rounded-lg bg-primary/10">
+          <FileSpreadsheet className="size-5 text-primary" />
+        </div>
+        <BoutonSupprimer p={p} supprimer={supprimer} />
       </div>
-    </li>
+      <div className="min-w-0">
+        <Titre p={p} />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant="secondary" className="font-normal">Affaire {p.code_affaire}</Badge>
+        {afficherEtat && <Etat p={p} />}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {dateCourte(p.modifie_le)}
+        {p.auteur && ` · ${p.auteur}`}
+      </p>
+      <div className="mt-auto flex flex-wrap gap-1.5 border-t pt-3">
+        <BoutonsFichiers occupe={occupe} recuperer={recuperer} compact />
+      </div>
+    </Card>
   );
 }

@@ -85,7 +85,7 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState('');
   const [resultat, setResultat] = useState(null);
-  const [vue, setVue] = useState('convertir'); // 'convertir' | 'projets'
+  const [vue, setVue] = useState('projets'); // page d'accueil : les projets
   // Références saisies pour les profils absents de REF : { profil: référence }
   const [refsSaisies, setRefsSaisies] = useState({});
 
@@ -132,8 +132,8 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
           <p className="hidden text-sm text-muted-foreground md:block">Convertisseur d'Ordre de Fabrication</p>
           <nav className="ml-auto flex items-center gap-1">
             {[
-              ['convertir', 'Convertir', Workflow],
               ['projets', 'Projets', FolderOpen],
+              ['convertir', 'Convertir', Workflow],
             ].map(([id, libelle, Icone]) => (
               <Button
                 key={id}
@@ -166,7 +166,7 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
 
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
         {vue === 'projets' ? (
-          <Projets />
+          <Projets onImporter={() => setVue('convertir')} />
         ) : vue === 'profil' ? (
           <Profil utilisateur={utilisateur} onMisAJour={onMisAJour} onDeconnexion={onDeconnexion} />
         ) : (
