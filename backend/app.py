@@ -1,8 +1,19 @@
 """API du convertisseur OF → canevas Odoo.
 
     POST /api/convertir   (multipart : fichier)
-         → résumé de l'OF + les deux classeurs produits, encodés en base64
+         → résumé de l'OF + les deux classeurs produits, encodés en base64 ;
+           le projet est enregistré (voir stockage.py)
     GET  /api/categories
+    GET  /api/projets                     liste (recherche : ?q=)
+    GET  /api/projets/{cle}/fichier/{of|produit|nomenclature}
+    DELETE /api/projets/{cle}
+    GET|PUT|POST /api/synchro             état, réglages, passage immédiat (poste)
+    GET  /api/projets/versions, GET /api/projets/{cle}/exporter,
+    POST /api/projets/importer            échanges de synchronisation
+
+Accès aux projets : si SOMACHAME_CLE est défini (obligatoire en ligne), chaque
+appel doit porter l'en-tête « X-Cle ». Sur le poste (SQLite), pas de clé : le
+moteur n'écoute que 127.0.0.1.
 
 ⚠️ SANS ÉTAT. Sur Vercel, chaque requête peut tomber sur une instance
 différente : un résultat gardé en mémoire entre « Générer » et « Télécharger »
@@ -16,15 +27,19 @@ Vercel, c'est le CDN qui le sert (voir vercel.json).
 from __future__ import annotations
 
 import base64
+import hmac
 import json
+import os
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from stockage import FICHIERS, Stockage, url_depuis_environnement
+from synchro import Synchro
 from traitement import CATEGORIES, ErreurOF, charger_referentiel, traiter
 
 # Vercel refuse un corps de requête de plus de 4,5 Mo ; un OF en fait ~100 Ko.
@@ -35,10 +50,35 @@ app = FastAPI(title="SOMACHAME — Convertisseur OF")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://tauri.localhost", "tauri://localhost", "http://localhost:5180"],
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["*"],
 )
 REFERENTIEL = charger_referentiel()  # lu une fois par instance : ~940 lignes
+
+# Base des projets : en ligne (PostgreSQL) ou sur le poste (SQLite).
+_url = url_depuis_environnement()
+STOCKAGE: Stockage | None = Stockage(_url) if _url else None
+SYNCHRO: Synchro | None = None
+if STOCKAGE and not STOCKAGE.en_ligne:
+    SYNCHRO = Synchro(STOCKAGE)
+    SYNCHRO.demarrer()
+CLE_ACCES = os.environ.get("SOMACHAME_CLE", "").strip()
+
+
+def stockage() -> Stockage:
+    if STOCKAGE is None:
+        raise HTTPException(503, "Aucune base de données configurée sur ce serveur (DATABASE_URL).")
+    return STOCKAGE
+
+
+def acces(x_cle: str = Header("")) -> Stockage:
+    """Contrôle d'accès aux projets (clé partagée SOMACHAME_CLE)."""
+    s = stockage()
+    if s.en_ligne and not CLE_ACCES:
+        raise HTTPException(503, "Accès aux projets fermé : définissez SOMACHAME_CLE sur le serveur.")
+    if CLE_ACCES and not hmac.compare_digest(x_cle.encode(), CLE_ACCES.encode()):
+        raise HTTPException(401, "Clé d'accès aux projets manquante ou incorrecte.")
+    return s
 
 
 @app.get("/api/categories")
@@ -75,6 +115,17 @@ async def convertir(
         raise HTTPException(422, str(e)) from e
     duree = time.perf_counter() - debut
 
+    projet = {"enregistre": False, "base": STOCKAGE.type if STOCKAGE else None}
+    if STOCKAGE:
+        try:
+            projet["cle"] = STOCKAGE.enregistrer(r, fichier.filename or "OF.xlsx", contenu, manuelles,
+                                                 poste="site" if STOCKAGE.en_ligne else None)
+            projet["enregistre"] = True
+            if SYNCHRO:
+                SYNCHRO.reveiller()
+        except Exception as e:  # noqa: BLE001 — la conversion reste utilisable
+            projet["erreur"] = f"Projet non enregistré : {e}"
+
     of = r.of
     return {
         "duree_ms": round(duree * 1000),
@@ -99,7 +150,84 @@ async def convertir(
         },
         "alertes": r.alertes,
         "manquants": r.manquants,
+        "projet": projet,
     }
+
+
+# ─────────────────────────────── Projets ───────────────────────────────
+
+
+@app.get("/api/projets")
+def lister_projets(q: str = "", s: Stockage = Depends(acces)):
+    return {
+        "base": s.type,
+        "synchro": SYNCHRO.resume() if SYNCHRO else None,
+        "projets": s.lister(q),
+    }
+
+
+@app.get("/api/projets/versions")
+def versions(s: Stockage = Depends(acces)):
+    return s.versions()
+
+
+@app.post("/api/projets/importer")
+def importer(projet: dict = Body(...), s: Stockage = Depends(acces)):
+    try:
+        return {"applique": s.importer(projet)}
+    except (ValueError, KeyError, TypeError) as e:
+        raise HTTPException(400, f"Projet illisible : {e}") from e
+
+
+@app.get("/api/projets/{cle}/exporter")
+def exporter(cle: str, s: Stockage = Depends(acces)):
+    d = s.exporter(cle)
+    if d is None:
+        raise HTTPException(404, "Projet introuvable.")
+    return d
+
+
+@app.get("/api/projets/{cle}/fichier/{quoi}")
+def fichier_projet(cle: str, quoi: str, s: Stockage = Depends(acces)):
+    if quoi not in FICHIERS:
+        raise HTTPException(404, "Fichier inconnu.")
+    f = s.fichier(cle, quoi)
+    if f is None:
+        raise HTTPException(404, "Projet introuvable.")
+    return {"nom": f[0], "contenu": base64.b64encode(f[1]).decode("ascii")}
+
+
+@app.delete("/api/projets/{cle}")
+def supprimer_projet(cle: str, s: Stockage = Depends(acces)):
+    if not s.supprimer(cle):
+        raise HTTPException(404, "Projet introuvable.")
+    return {"supprime": True}
+
+
+# ──────────────────────── Synchronisation (poste) ────────────────────────
+
+
+def _synchro() -> Synchro:
+    if SYNCHRO is None:
+        raise HTTPException(404, "Pas de synchronisation : ce serveur est la base en ligne.")
+    return SYNCHRO
+
+
+@app.get("/api/synchro")
+def etat_synchro():
+    return _synchro().resume()
+
+
+@app.put("/api/synchro")
+def regler_synchro(reglages: dict = Body(...)):
+    sy = _synchro()
+    sy.configurer(str(reglages.get("serveur", "")), str(reglages.get("cle", "")))
+    return sy.passage()
+
+
+@app.post("/api/synchro")
+def synchroniser():
+    return _synchro().passage()
 
 
 DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"

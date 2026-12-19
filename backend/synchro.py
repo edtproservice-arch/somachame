@@ -1,0 +1,130 @@
+"""Synchronisation de la base du poste (SQLite) avec la base en ligne.
+
+Tourne en arrière-plan sur le poste, toutes les minutes et juste après chaque
+conversion. Sans internet, rien n'est perdu : les projets restent « en
+attente » et partent au prochain passage. À chaque passage :
+
+  1. reporte en ligne les suppressions faites sur le poste ;
+  2. demande au site la version (`modifie_le`) de chaque projet en ligne ;
+  3. envoie les projets du poste absents ou plus récents ;
+  4. rapatrie les projets en ligne absents ou plus récents (autres postes) ;
+  5. retire du poste les projets déjà synchronisés que le site n'a plus
+     (supprimés depuis un autre poste ou le site).
+
+Le site est appelé par son API (jamais la base directement) avec la clé
+d'accès `SOMACHAME_CLE`, saisie dans les réglages : aucun mot de passe de
+base n'est embarqué dans l'application.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+
+INTERVALLE = 60  # secondes
+DELAI = 20       # secondes par requête
+
+
+class Synchro:
+    def __init__(self, stockage):
+        self.s = stockage
+        self._reveil = threading.Event()
+        self._verrou = threading.Lock()
+        self.etat = {"en_ligne": None, "dernier_passage": None, "erreur": "", "envoyes": 0, "recus": 0}
+
+    # Réglages (gardés dans la base du poste)
+    @property
+    def serveur(self) -> str:
+        return self.s.reglage("serveur").rstrip("/")
+
+    @property
+    def cle(self) -> str:
+        return self.s.reglage("cle_acces")
+
+    def configurer(self, serveur: str, cle: str) -> None:
+        self.s.regler("serveur", serveur.strip().rstrip("/"))
+        if cle.strip():  # vide : la clé déjà enregistrée est gardée
+            self.s.regler("cle_acces", cle.strip())
+        self.reveiller()
+
+    def resume(self) -> dict:
+        return {
+            "active": bool(self.serveur),
+            "serveur": self.serveur,
+            "cle_definie": bool(self.cle),
+            "en_attente": len(self.s.a_envoyer()),
+            **self.etat,
+        }
+
+    # Boucle
+    def demarrer(self) -> None:
+        threading.Thread(target=self._boucle, name="synchro", daemon=True).start()
+
+    def reveiller(self) -> None:
+        self._reveil.set()
+
+    def _boucle(self) -> None:
+        while True:
+            self.passage()
+            self._reveil.wait(INTERVALLE)
+            self._reveil.clear()
+
+    # Appels au site
+    def _appel(self, methode: str, chemin: str, corps: dict | None = None):
+        donnees = json.dumps(corps).encode() if corps is not None else None
+        req = urllib.request.Request(
+            self.serveur + chemin, data=donnees, method=methode,
+            headers={"X-Cle": self.cle, "Content-Type": "application/json", "User-Agent": "somachame-poste"},
+        )
+        with urllib.request.urlopen(req, timeout=DELAI) as r:
+            return json.loads(r.read() or b"null")
+
+    def passage(self) -> dict:
+        """Un aller-retour complet. Renvoie l'état ; ne lève jamais."""
+        if not self.serveur:
+            self.etat.update(en_ligne=None, erreur="")
+            return self.resume()
+        with self._verrou:
+            envoyes = recus = 0
+            try:
+                for cle in self.s.suppressions():
+                    try:
+                        self._appel("DELETE", f"/api/projets/{urllib.request.quote(cle)}")
+                    except urllib.error.HTTPError as e:
+                        if e.code != 404:  # déjà absent en ligne : rien à faire
+                            raise
+                    self.s.suppression_reportee(cle)
+                distant: dict[str, str] = self._appel("GET", "/api/projets/versions")
+                local = self.s.versions()
+                for cle in self.s.a_envoyer():
+                    if distant.get(cle, "") < local[cle]:
+                        self._appel("POST", "/api/projets/importer", self.s.exporter(cle))
+                        distant[cle] = local[cle]  # désormais en ligne (sinon pris pour supprimé)
+                        envoyes += 1
+                    self.s.marquer_envoye(cle, local[cle])
+                for cle, version in distant.items():
+                    if local.get(cle, "") < version:
+                        d = self._appel("GET", f"/api/projets/{urllib.request.quote(cle)}/exporter")
+                        if d and self.s.importer(d, synchronise=True):
+                            recus += 1
+                for cle in set(self.s.synchronises()) - set(distant):
+                    self.s.supprimer(cle, propager=False)
+                self.etat.update(en_ligne=True, erreur="")
+            except urllib.error.HTTPError as e:
+                detail = ""
+                try:
+                    detail = json.loads(e.read()).get("detail", "")
+                except Exception:  # noqa: BLE001
+                    pass
+                self.etat.update(en_ligne=e.code not in (502, 503, 504),
+                                 erreur=detail or f"Le site a répondu {e.code}.")
+            except (urllib.error.URLError, TimeoutError, OSError):
+                self.etat.update(en_ligne=False, erreur="Pas de connexion au site : projets gardés sur ce poste.")
+            except Exception as e:  # noqa: BLE001
+                self.etat.update(en_ligne=False, erreur=f"Synchronisation interrompue : {e}")
+            self.etat.update(dernier_passage=time.strftime("%Y-%m-%dT%H:%M:%S"),
+                             envoyes=self.etat["envoyes"] + envoyes, recus=self.etat["recus"] + recus)
+        return self.resume()

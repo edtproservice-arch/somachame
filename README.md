@@ -29,6 +29,21 @@ puis ouvrir http://localhost:8000 (FastAPI sert l'interface construite).
 
 Développement de l'interface : lancer le backend, puis `cd frontend; npm run dev` → http://localhost:5180.
 
+## Projets enregistrés (base de données)
+
+Chaque conversion est enregistrée comme projet (clé « code affaire-N° OF-révision »)
+avec l'OF déposé, les deux canevas et les références saisies. Page **Projets** :
+liste par affaire, recherche, re-téléchargement, suppression.
+
+- **En ligne (Vercel)** : base PostgreSQL partagée. Variables d'environnement du
+  projet Vercel : `DATABASE_URL` (créée par Storage → Neon) et `SOMACHAME_CLE`
+  (clé d'accès aux projets, à choisir). Sans clé, la page Projets reste fermée.
+- **Sur le poste** : base SQLite dans `%LOCALAPPDATA%\SOMACHAME\projets.db`,
+  utilisable sans internet. Page Projets → **Réglages** : adresse du site et clé
+  d'accès. Le poste envoie alors ses projets au site et récupère ceux des autres
+  postes, toutes les minutes et après chaque conversion ; hors ligne, ils restent
+  « en attente ». Les suppressions sont reportées dans les deux sens.
+
 ## Application de bureau (Tauri)
 
 L'application Windows embarque le moteur Python : rien à installer sur le poste

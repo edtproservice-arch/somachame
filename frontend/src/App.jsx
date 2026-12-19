@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  FolderOpen,
   KeyRound,
   Loader2,
   RotateCcw,
@@ -22,12 +23,14 @@ import { Separator } from '@/components/ui/separator';
 import { Toaster } from '@/components/ui/sonner';
 import { convertir, estBureau, preparer, telecharger } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import Projets from '@/Projets';
 
 export default function App() {
   const [fichier, setFichier] = useState(null);
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState('');
   const [resultat, setResultat] = useState(null);
+  const [vue, setVue] = useState('convertir'); // 'convertir' | 'projets'
   // Références saisies pour les profils absents de REF : { profil: référence }
   const [refsSaisies, setRefsSaisies] = useState({});
 
@@ -44,7 +47,14 @@ export default function App() {
       const r = await convertir({ fichier, refsManuelles });
       setResultat(r);
       setRefsSaisies(refsManuelles);
-      toast.success('Canevas générés', { description: `Traitement Python en ${r.duree_ms} ms` });
+      const ou = r.projet?.base === 'en_ligne' ? 'en ligne' : 'sur ce poste';
+      if (r.projet?.erreur) toast.warning('Canevas générés', { description: r.projet.erreur });
+      else
+        toast.success('Canevas générés', {
+          description: r.projet?.enregistre
+            ? `Projet ${r.projet.cle} enregistré ${ou} · ${r.duree_ms} ms`
+            : `Traitement Python en ${r.duree_ms} ms`,
+        });
     } catch (e) {
       setErreur(e.message);
       setResultat(null);
@@ -67,15 +77,32 @@ export default function App() {
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-6">
           {/* Logo 530 × 147 : toujours une hauteur avec w-auto, jamais une largeur imposée. */}
           <img src="/logo_somachame.png" alt="SOMACHAME" className="h-8 w-auto" />
-          <Separator orientation="vertical" className="h-6" />
-          <p className="text-sm text-muted-foreground">Convertisseur d'Ordre de Fabrication</p>
-          <Badge variant="outline" className="ml-auto font-normal text-muted-foreground">
-            OF → Canevas Odoo
-          </Badge>
+          <Separator orientation="vertical" className="hidden h-6 md:block" />
+          <p className="hidden text-sm text-muted-foreground md:block">Convertisseur d'Ordre de Fabrication</p>
+          <nav className="ml-auto flex items-center gap-1">
+            {[
+              ['convertir', 'Convertir', Workflow],
+              ['projets', 'Projets', FolderOpen],
+            ].map(([id, libelle, Icone]) => (
+              <Button
+                key={id}
+                size="sm"
+                variant={vue === id ? 'secondary' : 'ghost'}
+                onClick={() => setVue(id)}
+                aria-current={vue === id ? 'page' : undefined}
+              >
+                <Icone /> {libelle}
+              </Button>
+            ))}
+          </nav>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
+        {vue === 'projets' ? (
+          <Projets />
+        ) : (
+        <>
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight">Générer les canevas d'import</h1>
           <p className="text-sm text-muted-foreground">
@@ -121,6 +148,8 @@ export default function App() {
             enCours={enCours}
             onAppliquer={(refs) => lancer({ ...refsSaisies, ...refs })}
           />
+        )}
+        </>
         )}
       </main>
     </div>

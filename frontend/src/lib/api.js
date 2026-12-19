@@ -97,3 +97,37 @@ export async function telecharger(contenuBase64, nom) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return nom;
 }
+
+// ───────────────────────────── Projets enregistrés ─────────────────────────────
+
+const CLE_STOCKEE = 'somachame-cle-acces';
+
+/** Clé d'accès aux projets (site en ligne), gardée dans ce navigateur. */
+export const cleAcces = {
+  lire: () => localStorage.getItem(CLE_STOCKEE) ?? '',
+  ecrire: (v) => localStorage.setItem(CLE_STOCKEE, v.trim()),
+};
+
+async function appel(chemin, options = {}) {
+  const adresse = await base();
+  let r;
+  try {
+    r = await fetch(`${adresse}${chemin}`, {
+      ...options,
+      headers: { 'X-Cle': cleAcces.lire(), ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+    });
+  } catch {
+    throw Object.assign(new Error('Le serveur Python est injoignable.'), { status: 0 });
+  }
+  if (!r.ok) throw Object.assign(new Error(await erreurDe(r)), { status: r.status });
+  return r.json();
+}
+
+export const listerProjets = (q = '') => appel(`/api/projets?q=${encodeURIComponent(q)}`);
+export const fichierProjet = (cle, quoi) =>
+  appel(`/api/projets/${encodeURIComponent(cle)}/fichier/${quoi}`);
+export const supprimerProjet = (cle) =>
+  appel(`/api/projets/${encodeURIComponent(cle)}`, { method: 'DELETE' });
+export const synchroniser = () => appel('/api/synchro', { method: 'POST' });
+export const reglerSynchro = (serveur, cle) =>
+  appel('/api/synchro', { method: 'PUT', body: JSON.stringify({ serveur, cle }) });
