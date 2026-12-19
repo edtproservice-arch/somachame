@@ -50,7 +50,8 @@ from fastapi.staticfiles import StaticFiles
 from comptes import Comptes, creer_jeton, lire_jeton
 from stockage import FICHIERS, Stockage, url_depuis_environnement
 from synchro import Synchro
-from traitement import CATEGORIES, ErreurOF, RefArticle, _formes_profil, _norm, charger_referentiel, traiter
+from traitement import (CATEGORIES, FEUILLES_A_SCINDER, ErreurOF, RefArticle, _formes_profil, _norm,
+                        charger_referentiel, noms_parties, scinder, traiter)
 
 # Vercel refuse un corps de requête de plus de 4,5 Mo ; un OF en fait ~100 Ko.
 TAILLE_MAX = 4 * 1024 * 1024
@@ -305,16 +306,10 @@ async def convertir(
         "refs_enregistrees": refs_enregistrees,
         "parametres": {"code_projet": r.parametres.code_projet, "source": r.parametres.source,
                        "categorie": r.parametres.categorie},
-        "produit": {
-            "nom": f"CANVA DE PRODUIT {r.suffixe}.xlsx",
-            "compte": r.compte_produit,
-            "contenu": base64.b64encode(r.produit).decode("ascii"),
-        },
-        "nomenclature": {
-            "nom": f"CANVA NOMECLATURE {r.suffixe}.xlsx",
-            "compte": r.compte_nomenclature,
-            "contenu": base64.b64encode(r.nomenclature).decode("ascii"),
-        },
+        "produit": {"compte": r.compte_produit,
+                    **_sortie(f"CANVA DE PRODUIT {r.suffixe}.xlsx", r.produit, "produit")},
+        "nomenclature": {"compte": r.compte_nomenclature,
+                         **_sortie(f"CANVA NOMECLATURE {r.suffixe}.xlsx", r.nomenclature, "nomenclature")},
         "alertes": r.alertes,
         "manquants": r.manquants,
         "projet": projet,
@@ -476,6 +471,18 @@ def exporter(cle: str, _: dict = Depends(utilisateur)):
     return d
 
 
+def _sortie(nom: str, contenu: bytes, quoi: str) -> dict:
+    """Fichier à télécharger. Canevas dont une feuille d'import dépasse 100 lignes :
+    « parties » (deux fichiers partie 1 / partie 2) ; « contenu » reste le fichier entier."""
+    d = {"nom": nom, "contenu": base64.b64encode(contenu).decode("ascii")}
+    if quoi in FEUILLES_A_SCINDER:
+        parties = scinder(contenu, quoi)
+        if len(parties) > 1:
+            d["parties"] = [{"nom": n, "contenu": base64.b64encode(p).decode("ascii")}
+                            for n, p in zip(noms_parties(nom, len(parties)), parties)]
+    return d
+
+
 @app.get("/api/projets/{cle}/fichier/{quoi}")
 def fichier_projet(cle: str, quoi: str, _: dict = Depends(utilisateur)):
     if quoi not in FICHIERS:
@@ -483,7 +490,7 @@ def fichier_projet(cle: str, quoi: str, _: dict = Depends(utilisateur)):
     f = STOCKAGE.fichier(cle, quoi)
     if f is None:
         raise HTTPException(404, "Projet introuvable.")
-    return {"nom": f[0], "contenu": base64.b64encode(f[1]).decode("ascii")}
+    return _sortie(f[0], f[1], quoi)
 
 
 @app.delete("/api/projets/{cle}")

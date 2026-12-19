@@ -30,7 +30,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { Avatar } from '@/components/avatar';
 import Connexion from '@/Connexion';
 import Controle from '@/Controle';
-import { convertir, estBureau, etatSynchro, moi, preparer, session, telecharger } from '@/lib/api';
+import { convertir, estBureau, etatSynchro, moi, preparer, session, telechargerSortie } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import Profil from '@/Profil';
 import Projets from '@/Projets';
@@ -416,8 +416,8 @@ function LigneLot({ x, onDetail }) {
 
   async function recuperer(sortie) {
     try {
-      const chemin = await telecharger(sortie.contenu, sortie.nom);
-      if (estBureau && chemin) toast.success('Fichier enregistré', { description: chemin });
+      const faits = await telechargerSortie(sortie);
+      if (estBureau && faits.length) toast.success('Fichier enregistré', { description: faits.join('\n') });
     } catch (e) {
       toast.error('Téléchargement impossible', { description: e.message });
     }
@@ -462,10 +462,11 @@ function LigneLot({ x, onDetail }) {
       {x.etat === 'ok' && (
         <div className="flex flex-wrap items-center gap-1.5">
           <Button size="sm" variant="outline" onClick={() => recuperer(r.produit)}>
-            <FileSpreadsheet className="text-primary" /> Produit
+            <FileSpreadsheet className="text-primary" /> Produit{r.produit.parties && ` (${r.produit.parties.length})`}
           </Button>
           <Button size="sm" variant="outline" onClick={() => recuperer(r.nomenclature)}>
             <FileSpreadsheet className="text-primary" /> Nomenclature
+            {r.nomenclature.parties && ` (${r.nomenclature.parties.length})`}
           </Button>
           <Button size="sm" variant={manquants ? 'default' : 'ghost'} onClick={onDetail}>
             {manquants ? 'Compléter' : 'Détails'}
@@ -684,8 +685,8 @@ function Sortie({ titre, icone: Icone, sortie, compteurs }) {
   async function recuperer() {
     setCharge(true);
     try {
-      const chemin = await telecharger(sortie.contenu, sortie.nom);
-      if (estBureau && chemin) toast.success('Fichier enregistré', { description: chemin });
+      const faits = await telechargerSortie(sortie);
+      if (estBureau && faits.length) toast.success('Fichier enregistré', { description: faits.join('\n') });
     } catch (e) {
       toast.error('Téléchargement impossible', { description: e.message });
     } finally {
@@ -703,9 +704,15 @@ function Sortie({ titre, icone: Icone, sortie, compteurs }) {
           <div className="min-w-0 flex-1">
             <CardTitle className="text-base">{titre}</CardTitle>
             <CardDescription className="truncate" title={sortie.nom}>{sortie.nom}</CardDescription>
+            {sortie.parties?.length > 1 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Plus de 100 lignes : livré en {sortie.parties.length} fichiers (partie 1 et partie 2).
+              </p>
+            )}
           </div>
           <Button size="sm" onClick={recuperer} disabled={charge}>
             {charge ? <Loader2 className="animate-spin" /> : <Download />} Télécharger
+            {sortie.parties?.length > 1 && ` (${sortie.parties.length})`}
           </Button>
         </div>
         <div className="flex flex-wrap gap-1.5">

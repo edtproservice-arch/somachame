@@ -44,6 +44,7 @@ import {
   regenererProjet,
   supprimerProjet,
   telecharger,
+  telechargerSortie,
 } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
@@ -443,8 +444,9 @@ function useTelechargement(p) {
     setOccupe(quoi);
     try {
       const f = await fichierProjet(p.cle, quoi);
-      const chemin = await telecharger(f.contenu, f.nom);
-      if (estBureau && chemin) toast.success('Fichier enregistré', { description: chemin });
+      const faits = await telechargerSortie(f);
+      if (estBureau && faits.length) toast.success('Fichier enregistré', { description: faits.join('\n') });
+      else if (f.parties) toast.success(`${f.parties.length} fichiers téléchargés`, { description: f.parties.map((x) => x.nom).join('\n') });
     } catch (e) {
       toast.error('Téléchargement impossible', { description: e.message });
     } finally {

@@ -79,6 +79,21 @@ export async function categories() {
  */
 const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
+/**
+ * Télécharge un canevas. S'il est livré en deux parties (une feuille d'import
+ * dépasse 100 lignes), les deux fichiers sont téléchargés l'un après l'autre.
+ * Renvoie les chemins (bureau) ou noms enregistrés.
+ */
+export async function telechargerSortie(sortie) {
+  const fichiers = sortie.parties?.length ? sortie.parties : [sortie];
+  const faits = [];
+  for (const f of fichiers) {
+    const chemin = await telecharger(f.contenu, f.nom);
+    if (chemin) faits.push(chemin);
+  }
+  return faits;
+}
+
 export async function telecharger(contenuBase64, nom) {
   if (estBureau) {
     // Fenêtre « Enregistrer sous » de Windows ; null si annulé.

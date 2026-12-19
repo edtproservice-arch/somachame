@@ -833,3 +833,86 @@ if __name__ == "__main__":
     print("Nomenclatures :", r.compte_nomenclature)
     for a in r.alertes:
         print("⚠", a)
+
+
+# ───────────────────── Découpe en deux parties (> 100 lignes) ─────────────────────
+FEUILLES_A_SCINDER = {
+    "produit": ["débitage IMPORT", "Assem IMPORT", "Soude IMPORT", "Finition IMPORT", "Peint IMPORT"],
+    "nomenclature": ["DEBITAGE NOMENC", "ASSEMBLAGE NOMENC", "NOMENC SOUDAGE", "NOMENC FINITION", "NOMENC PEINTURE"],
+}
+SEUIL_LIGNES = 100
+
+
+def _point_de_coupe(ws, t, r0: int, n: int) -> int:
+    """Nombre de lignes de données gardées dans la partie 1 : la moitié, avancée
+    jusqu'au début d'un produit (une nomenclature ne doit pas être coupée)."""
+    c0, _, c1, _ = range_boundaries(t.ref)
+    entetes = {_texte(ws.cell(r0, c).value): c for c in range(c0, c1 + 1)}
+    col = entetes.get("Produit")
+    k = (n + 1) // 2
+    if col is None:
+        return k
+    debut = lambda i: ws.cell(r0 + 1 + i, col).value not in (None, "")  # noqa: E731
+    for d in range(n):
+        for i in (k + d, k - d):
+            if 0 < i < n and debut(i):
+                return i
+    return k
+
+
+def _garder_lignes(ws, t, debut: int, fin: int) -> None:
+    """Ne garde dans le tableau t que ses lignes de données [debut, fin[ (0 = 1re
+    ligne), remontées sous l'en-tête. Seules les colonnes du tableau bougent : les
+    cellules à côté (O1:O3, L1:M2…) restent en place."""
+    c0, r0, c1, r1 = range_boundaries(t.ref)
+    n = r1 - r0
+    garde = fin - debut
+    for c in range(c0, c1 + 1):
+        for i in range(n):
+            src, dst = r0 + 1 + debut + i, r0 + 1 + i
+            if i < garde:
+                if src != dst:
+                    a, b = ws.cell(src, c), ws.cell(dst, c)
+                    b.value, b._style = a.value, copy(a._style)
+            else:
+                ws._cells.pop((dst, c), None)
+    t.ref = f"{get_column_letter(c0)}{r0}:{get_column_letter(c1)}{r0 + max(garde, 1)}"
+    if t.autoFilter is not None:
+        t.autoFilter.ref = t.ref
+
+
+def scinder(contenu: bytes, quoi: str) -> list[bytes]:
+    """Canevas en une ou deux parties : si une de ses feuilles d'import dépasse
+    100 lignes, deux fichiers ; ces feuilles-là sont partagées moitié/moitié, les
+    autres feuilles d'import restent entières dans la partie 1 (vides dans la 2)."""
+    feuilles = FEUILLES_A_SCINDER[quoi]
+    wb = load_workbook(io.BytesIO(contenu))
+    tailles = {}
+    for nom in feuilles:
+        if nom in wb.sheetnames and wb[nom].tables:
+            t = next(iter(wb[nom].tables.values()))
+            _, r0, _, r1 = range_boundaries(t.ref)
+            tailles[nom] = r1 - r0
+    if not any(n > SEUIL_LIGNES for n in tailles.values()):
+        return [contenu]
+    parties = []
+    for partie in (1, 2):
+        wb = load_workbook(io.BytesIO(contenu))
+        for nom, n in tailles.items():
+            ws = wb[nom]
+            t = next(iter(ws.tables.values()))
+            _, r0, _, _ = range_boundaries(t.ref)
+            k = _point_de_coupe(ws, t, r0, n) if n > SEUIL_LIGNES else n
+            _garder_lignes(ws, t, *((0, k) if partie == 1 else (k, n)))
+        flux = io.BytesIO()
+        wb.save(flux)
+        parties.append(flux.getvalue())
+    return parties
+
+
+def noms_parties(nom: str, nombre: int) -> list[str]:
+    """« X.xlsx » → « X - partie 1.xlsx », « X - partie 2.xlsx »."""
+    if nombre == 1:
+        return [nom]
+    base = nom[:-5] if nom.lower().endswith(".xlsx") else nom
+    return [f"{base} - partie {i}.xlsx" for i in range(1, nombre + 1)]
