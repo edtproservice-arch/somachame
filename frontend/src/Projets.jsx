@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, FileSpreadsheet, Loader2, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, Briefcase, FileSpreadsheet, Loader2, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -7,7 +7,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { estBureau, fichierProjet, listerProjets, supprimerProjet, telecharger } from '@/lib/api';
 
 const dateFr = (iso) =>
@@ -107,38 +106,37 @@ export default function Projets() {
 
 function Affaire({ code, projets, base, synchroActive, onChange }) {
   const client = projets.find((p) => p.client)?.client;
+  const projet = projets.find((p) => p.projet)?.projet;
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <CardTitle className="text-base">Affaire {code}</CardTitle>
-          {client && <CardDescription>{client}</CardDescription>}
-          <Badge variant="secondary" className="ml-auto font-normal">
-            {projets.length} OF
-          </Badge>
+    <Card className="overflow-hidden">
+      <div className="flex flex-wrap items-center gap-3 border-b bg-muted/40 px-5 py-3">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+          <Briefcase className="size-4" />
         </div>
-      </CardHeader>
-      <CardContent className="px-0 pb-2">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="pl-6">OF</TableHead>
-              <TableHead>Désignation</TableHead>
-              <TableHead>Enregistré le</TableHead>
-              {base === 'poste' && synchroActive && <TableHead>État</TableHead>}
-              <TableHead className="pr-6 text-right">Fichiers</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {projets.map((p) => (
-              <LigneProjet key={p.cle} p={p} base={base} synchroActive={synchroActive} onChange={onChange} />
-            ))}
-          </TableBody>
-        </Table>
-      </CardContent>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm font-semibold">Affaire {code}</h2>
+          <p className="truncate text-xs text-muted-foreground">
+            {[client, projet].filter(Boolean).join(' · ') || 'Client non renseigné'}
+          </p>
+        </div>
+        <Badge variant="outline" className="bg-background font-normal">
+          {projets.length} OF
+        </Badge>
+      </div>
+      <ul className="divide-y">
+        {projets.map((p) => (
+          <LigneProjet key={p.cle} p={p} base={base} synchroActive={synchroActive} onChange={onChange} />
+        ))}
+      </ul>
     </Card>
   );
 }
+
+const FICHIERS = [
+  ['of', 'OF'],
+  ['produit', 'Produit'],
+  ['nomenclature', 'Nomenclature'],
+];
 
 function LigneProjet({ p, base, synchroActive, onChange }) {
   const [occupe, setOccupe] = useState('');
@@ -167,49 +165,63 @@ function LigneProjet({ p, base, synchroActive, onChange }) {
     }
   }
 
-  const fichiers = [
-    ['of', 'OF'],
-    ['produit', 'Produit'],
-    ['nomenclature', 'Nomenclature'],
-  ];
+  const infos = [dateFr(p.modifie_le), p.auteur, p.poste !== 'site' && p.poste].filter(Boolean);
 
   return (
-    <TableRow>
-      <TableCell className="pl-6 font-medium">
-        OF {p.num_of}
-        {p.revision && <span className="ml-1 text-xs text-muted-foreground">rév. {p.revision}</span>}
-      </TableCell>
-      <TableCell className="max-w-72 truncate" title={p.designation}>
-        {p.designation || '—'}
-      </TableCell>
-      <TableCell className="whitespace-nowrap text-muted-foreground">
-        {dateFr(p.modifie_le)}
-        {(p.auteur || p.poste) && (
-          <span className="block text-xs">{[p.auteur, p.poste].filter(Boolean).join(' · ')}</span>
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-3.5 transition-colors hover:bg-muted/30">
+      <div className="flex w-24 shrink-0 flex-col">
+        <span className="font-semibold tabular-nums">OF {p.num_of}</span>
+        {p.revision !== '' && p.revision != null && (
+          <span className="text-xs text-muted-foreground">Rév. {p.revision}</span>
         )}
-      </TableCell>
-      {base === 'poste' && synchroActive && (
-        <TableCell>
-          {p.en_attente ? (
-            <Badge variant="outline" className="border-warning/50 font-normal text-warning">En attente</Badge>
-          ) : (
-            <Badge variant="secondary" className="font-normal">Synchronisé</Badge>
-          )}
-        </TableCell>
-      )}
-      <TableCell className="pr-6">
-        <div className="flex justify-end gap-1.5">
-          {fichiers.map(([quoi, libelle]) => (
-            <Button key={quoi} size="sm" variant="outline" onClick={() => recuperer(quoi)} disabled={!!occupe}>
-              {occupe === quoi ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
-              {libelle}
-            </Button>
+      </div>
+
+      <div className="min-w-48 flex-1">
+        <p className="truncate text-sm font-medium" title={p.designation}>
+          {p.designation || 'Sans désignation'}
+        </p>
+        <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+          {infos.map((t, i) => (
+            <span key={i} className="flex items-center gap-1.5">
+              {i > 0 && <span aria-hidden>·</span>}
+              {t}
+            </span>
           ))}
-          <Button size="sm" variant="ghost" onClick={supprimer} title="Supprimer le projet" aria-label="Supprimer">
-            <Trash2 className="text-muted-foreground" />
+          {base === 'poste' && synchroActive && (
+            <>
+              <span aria-hidden>·</span>
+              {p.en_attente ? (
+                <span className="text-warning">En attente d'envoi</span>
+              ) : (
+                <span className="text-primary">Synchronisé</span>
+              )}
+            </>
+          )}
+        </p>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        {FICHIERS.map(([quoi, libelle]) => (
+          <Button key={quoi} size="sm" variant="outline" onClick={() => recuperer(quoi)} disabled={!!occupe}>
+            {occupe === quoi ? (
+              <Loader2 className="animate-spin text-primary" />
+            ) : (
+              <FileSpreadsheet className="text-primary" />
+            )}
+            {libelle}
           </Button>
-        </div>
-      </TableCell>
-    </TableRow>
+        ))}
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-8 text-muted-foreground hover:text-destructive"
+          onClick={supprimer}
+          title="Supprimer le projet"
+          aria-label={`Supprimer le projet OF ${p.num_of}`}
+        >
+          <Trash2 />
+        </Button>
+      </div>
+    </li>
   );
 }

@@ -148,6 +148,7 @@ def connexion(donnees: dict = Body(...)):
             r = _vers_site("POST", "/api/connexion", {"identifiant": ident, "mot_de_passe": mdp})
             COMPTES.memoriser(r["utilisateur"], mdp)
             SYNCHRO.definir_jeton(r["jeton"])
+            STOCKAGE.regler(f"jeton_en_ligne:{ident}", r["jeton"])  # pour relayer en son nom
             u = COMPTES.trouver(ident)
         except urllib.error.HTTPError as e:
             if e.code == 401:
@@ -169,6 +170,27 @@ def connexion(donnees: dict = Body(...)):
 @app.get("/api/moi")
 def moi(u: dict = Depends(utilisateur)):
     return {**u, "base": STOCKAGE.type}
+
+
+@app.put("/api/moi")
+def modifier_profil(d: dict = Body(...), u: dict = Depends(utilisateur)):
+    """Son propre nom et son mot de passe (l'actuel est exigé pour le changer)."""
+    nom = d.get("nom")
+    ancien, nouveau = str(d.get("ancien_mot_de_passe") or ""), str(d.get("nouveau_mot_de_passe") or "")
+    if not SERVEUR:
+        r = _relayer("PUT", "/api/moi", d, u["identifiant"])
+        if nouveau:
+            COMPTES.memoriser(r, nouveau)  # reconnexion hors ligne avec le nouveau
+        elif nom is not None:
+            COMPTES.modifier(u["identifiant"], nom=r["nom"])
+        return {**Comptes.public(COMPTES.trouver(u["identifiant"])), "base": STOCKAGE.type}
+    if nouveau and not COMPTES.authentifier(u["identifiant"], ancien):
+        raise HTTPException(400, "Mot de passe actuel incorrect.")
+    try:
+        r = COMPTES.modifier(u["identifiant"], nom=nom, mot_de_passe=nouveau or None)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {**r, "base": STOCKAGE.type}
 
 
 @app.get("/api/categories")
@@ -303,9 +325,13 @@ def supprimer_projet(cle: str, _: dict = Depends(utilisateur)):
 # Gérés sur le site ; le poste relaie vers le site avec sa session en ligne.
 
 
-def _relayer(methode: str, chemin: str, corps=None):
+def _relayer(methode: str, chemin: str, corps=None, identifiant: str = ""):
+    """Poste : appel au site avec la session en ligne de la personne connectée."""
+    jeton = STOCKAGE.reglage(f"jeton_en_ligne:{identifiant}")
+    if not jeton:
+        raise HTTPException(503, "Reconnectez-vous avec internet pour faire cette modification.")
     try:
-        return _vers_site(methode, chemin, corps, SYNCHRO.jeton)
+        return _vers_site(methode, chemin, corps, jeton)
     except urllib.error.HTTPError as e:
         raise _erreur_site(e) from None
     except (urllib.error.URLError, TimeoutError, OSError):
@@ -313,14 +339,14 @@ def _relayer(methode: str, chemin: str, corps=None):
 
 
 @app.get("/api/utilisateurs")
-def lister_utilisateurs(_: dict = Depends(administrateur)):
-    return COMPTES.lister() if SERVEUR else _relayer("GET", "/api/utilisateurs")
+def lister_utilisateurs(a: dict = Depends(administrateur)):
+    return COMPTES.lister() if SERVEUR else _relayer("GET", "/api/utilisateurs", identifiant=a["identifiant"])
 
 
 @app.post("/api/utilisateurs")
-def creer_utilisateur(d: dict = Body(...), _: dict = Depends(administrateur)):
+def creer_utilisateur(d: dict = Body(...), a: dict = Depends(administrateur)):
     if not SERVEUR:
-        return _relayer("POST", "/api/utilisateurs", d)
+        return _relayer("POST", "/api/utilisateurs", d, a["identifiant"])
     try:
         return COMPTES.creer(str(d.get("identifiant", "")), str(d.get("nom", "")),
                              str(d.get("mot_de_passe", "")), str(d.get("role", "utilisateur")))
@@ -329,9 +355,9 @@ def creer_utilisateur(d: dict = Body(...), _: dict = Depends(administrateur)):
 
 
 @app.put("/api/utilisateurs/{identifiant}")
-def modifier_utilisateur(identifiant: str, d: dict = Body(...), _: dict = Depends(administrateur)):
+def modifier_utilisateur(identifiant: str, d: dict = Body(...), a: dict = Depends(administrateur)):
     if not SERVEUR:
-        return _relayer("PUT", f"/api/utilisateurs/{urllib.request.quote(identifiant)}", d)
+        return _relayer("PUT", f"/api/utilisateurs/{urllib.request.quote(identifiant)}", d, a["identifiant"])
     try:
         return COMPTES.modifier(identifiant, nom=d.get("nom"), role=d.get("role"), actif=d.get("actif"),
                                 mot_de_passe=d.get("mot_de_passe"))

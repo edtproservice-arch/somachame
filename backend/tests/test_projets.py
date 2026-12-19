@@ -137,6 +137,13 @@ def test_site_exige_connexion(site):
     with pytest.raises(urllib.error.HTTPError) as e:  # pas administrateur
         appel(site + "/api/utilisateurs", jeton=j_ali)
     assert e.value.code == 403
+    # Profil : son nom, et son mot de passe seulement avec l'actuel.
+    assert appel(site + "/api/moi", "PUT", {"nom": "Ali B."}, j_ali)["nom"] == "Ali B."
+    with pytest.raises(urllib.error.HTTPError) as e:
+        appel(site + "/api/moi", "PUT", {"ancien_mot_de_passe": "faux", "nouveau_mot_de_passe": "nouveau-mdp"}, j_ali)
+    assert e.value.code == 400
+    appel(site + "/api/moi", "PUT", {"ancien_mot_de_passe": "motdepasse2", "nouveau_mot_de_passe": "nouveau-mdp"}, j_ali)
+    j_ali = connecter(site, "ali", "nouveau-mdp")["jeton"]
     # Désactivé : sa session tombe immédiatement.
     appel(site + "/api/utilisateurs/ali", "PUT", {"actif": False}, jeton)
     with pytest.raises(urllib.error.HTTPError) as e:
@@ -219,6 +226,11 @@ def test_poste_connexion_en_ligne_puis_hors_ligne(tmp_path):
               {"identifiant": "ali", "nom": "Ali", "mot_de_passe": "motdepasse2"}, r["jeton"])
         assert [u["identifiant"] for u in appel(site_url + "/api/utilisateurs", jeton=_jeton(site_url))] == [
             "admin", "ali"]
+        # Ali se connecte sur ce poste et change son mot de passe (relayé au site).
+        j_ali = connecter(poste, "ali", "motdepasse2")["jeton"]
+        appel(poste + "/api/moi", "PUT",
+              {"ancien_mot_de_passe": "motdepasse2", "nouveau_mot_de_passe": "ali-nouveau"}, j_ali)
+        assert connecter(site_url, "ali", "ali-nouveau")["jeton"]
         # Conversion enregistrée sur le poste au nom de l'utilisateur.
         if OF.exists():
             limite = "----somachame"
@@ -238,8 +250,10 @@ def test_poste_connexion_en_ligne_puis_hors_ligne(tmp_path):
         r = connecter(poste, "admin", ADMIN_MDP)
         assert r["hors_ligne"] is True
         assert appel(poste + "/api/moi", jeton=r["jeton"])["identifiant"] == "admin"
+        # Ali, hors ligne, avec son nouveau mot de passe ; plus avec l'ancien.
+        assert connecter(poste, "ali", "ali-nouveau")["hors_ligne"] is True
         # …mais pas avec un mauvais mot de passe, ni un compte jamais vu ici.
-        for ident, mdp in (("admin", "mauvais"), ("ali", "motdepasse2")):
+        for ident, mdp in (("admin", "mauvais"), ("ali", "motdepasse2"), ("inconnu", "motdepasse9")):
             with pytest.raises(urllib.error.HTTPError) as e:
                 connecter(poste, ident, mdp)
             assert e.value.code == 401

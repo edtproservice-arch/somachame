@@ -161,3 +161,5 @@ export const modifierUtilisateur = (identifiant, champs) =>
     method: 'PUT',
     body: JSON.stringify(champs),
   });
+export const modifierProfil = (champs) =>
+  appel('/api/moi', { method: 'PUT', body: JSON.stringify(champs) });

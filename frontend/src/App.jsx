@@ -10,7 +10,6 @@ import {
   FolderOpen,
   KeyRound,
   Loader2,
-  LogOut,
   RotateCcw,
   Upload,
   Users,
@@ -25,9 +24,11 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Toaster } from '@/components/ui/sonner';
+import { Avatar } from '@/components/avatar';
 import Connexion from '@/Connexion';
 import { convertir, estBureau, etatSynchro, moi, preparer, session, telecharger } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import Profil from '@/Profil';
 import Projets from '@/Projets';
 import Utilisateurs from '@/Utilisateurs';
 
@@ -72,6 +73,7 @@ export default function App() {
   return (
     <Application
       utilisateur={utilisateur}
+      onMisAJour={(u) => setUtilisateur((v) => ({ ...v, ...u }))}
       onDeconnexion={() => {
         session.fermer();
         setUtilisateur(null);
@@ -80,7 +82,7 @@ export default function App() {
   );
 }
 
-function Application({ utilisateur, onDeconnexion }) {
+function Application({ utilisateur, onMisAJour, onDeconnexion }) {
   const [fichier, setFichier] = useState(null);
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState('');
@@ -149,12 +151,19 @@ function Application({ utilisateur, onDeconnexion }) {
           </nav>
           <Separator orientation="vertical" className="h-6" />
           {utilisateur.base === 'poste' && <IndicateurSynchro />}
-          <span className="hidden text-sm sm:inline" title={utilisateur.identifiant}>
-            {utilisateur.nom}
-          </span>
-          <Button size="sm" variant="ghost" onClick={onDeconnexion} title="Se déconnecter" aria-label="Se déconnecter">
-            <LogOut />
-          </Button>
+          <button
+            type="button"
+            onClick={() => setVue('profil')}
+            title={`${utilisateur.nom} — mon profil`}
+            aria-label="Mon profil"
+            aria-current={vue === 'profil' ? 'page' : undefined}
+            className={cn(
+              'rounded-full outline-none transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+              vue === 'profil' && 'ring-2 ring-primary ring-offset-2',
+            )}
+          >
+            <Avatar nom={utilisateur.nom} />
+          </button>
         </div>
       </header>
 
@@ -163,6 +172,8 @@ function Application({ utilisateur, onDeconnexion }) {
           <Projets />
         ) : vue === 'utilisateurs' ? (
           <Utilisateurs moi={utilisateur} />
+        ) : vue === 'profil' ? (
+          <Profil utilisateur={utilisateur} onMisAJour={onMisAJour} onDeconnexion={onDeconnexion} />
         ) : (
         <>
         <div className="space-y-1">
