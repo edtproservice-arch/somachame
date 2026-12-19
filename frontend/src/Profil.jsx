@@ -9,13 +9,14 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { modifierProfil } from '@/lib/api';
+import Utilisateurs from '@/Utilisateurs';
 
 const ROLES = { admin: 'Administrateur', utilisateur: 'Utilisateur' };
 
 /** Page « Profil » : identité, nom affiché, mot de passe, déconnexion. */
 export default function Profil({ utilisateur, onMisAJour, onDeconnexion }) {
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <Card>
         <CardContent className="flex flex-wrap items-center gap-5 pt-6">
           <Avatar nom={utilisateur.nom} className="size-16 text-xl" />
@@ -47,6 +48,7 @@ export default function Profil({ utilisateur, onMisAJour, onDeconnexion }) {
 
       <NomAffiche utilisateur={utilisateur} onMisAJour={onMisAJour} />
       <MotDePasse />
+      {utilisateur.role === 'admin' && <Utilisateurs moi={utilisateur} />}
     </div>
   );
 }

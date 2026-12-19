@@ -48,9 +48,9 @@ export default function Utilisateurs({ moi }) {
   }
 
   return (
-    <div className="space-y-6">
+    <section className="space-y-4 pt-2" aria-labelledby="titre-utilisateurs">
       <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Utilisateurs</h1>
+        <h2 id="titre-utilisateurs" className="text-lg font-semibold tracking-tight">Gestion des utilisateurs</h2>
         <p className="text-sm text-muted-foreground">
           Comptes autorisés à se connecter. Un compte désactivé perd l'accès immédiatement.
         </p>
@@ -138,7 +138,7 @@ export default function Utilisateurs({ moi }) {
           )}
         </CardContent>
       </Card>
-    </div>
+    </section>
   );
 }
 

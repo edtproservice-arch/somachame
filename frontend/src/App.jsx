@@ -12,7 +12,6 @@ import {
   Loader2,
   RotateCcw,
   Upload,
-  Users,
   Workflow,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -30,7 +29,6 @@ import { convertir, estBureau, etatSynchro, moi, preparer, session, telecharger 
 import { cn } from '@/lib/utils';
 import Profil from '@/Profil';
 import Projets from '@/Projets';
-import Utilisateurs from '@/Utilisateurs';
 
 /** Session : page de connexion tant que personne n'est connecté. */
 export default function App() {
@@ -136,7 +134,6 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
             {[
               ['convertir', 'Convertir', Workflow],
               ['projets', 'Projets', FolderOpen],
-              ...(utilisateur.role === 'admin' ? [['utilisateurs', 'Utilisateurs', Users]] : []),
             ].map(([id, libelle, Icone]) => (
               <Button
                 key={id}
@@ -170,8 +167,6 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
         {vue === 'projets' ? (
           <Projets />
-        ) : vue === 'utilisateurs' ? (
-          <Utilisateurs moi={utilisateur} />
         ) : vue === 'profil' ? (
           <Profil utilisateur={utilisateur} onMisAJour={onMisAJour} onDeconnexion={onDeconnexion} />
         ) : (
