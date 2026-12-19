@@ -13,6 +13,7 @@ import {
   Library,
   Loader2,
   RotateCcw,
+  ShieldCheck,
   Upload,
   Workflow,
   X,
@@ -28,6 +29,7 @@ import { Separator } from '@/components/ui/separator';
 import { Toaster } from '@/components/ui/sonner';
 import { Avatar } from '@/components/avatar';
 import Connexion from '@/Connexion';
+import Controle from '@/Controle';
 import { convertir, estBureau, etatSynchro, moi, preparer, session, telecharger } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import Profil from '@/Profil';
@@ -179,6 +181,7 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
               ['projets', 'Projets', FolderOpen],
               ['convertir', 'Convertir', Workflow],
               ['references', 'Références', Library],
+              ['controle', 'Contrôle CND', ShieldCheck],
             ].map(([id, libelle, Icone]) => (
               <Button
                 key={id}
@@ -212,6 +215,8 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
         {vue === 'projets' ? (
           <Projets onImporter={() => setVue('convertir')} />
+        ) : vue === 'controle' ? (
+          <Controle />
         ) : vue === 'references' ? (
           <References utilisateur={utilisateur} />
         ) : vue === 'profil' ? (

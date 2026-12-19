@@ -10,7 +10,7 @@ $py = Join-Path $racine 'backend\.venv\Scripts\python.exe'
 Push-Location (Join-Path $racine 'backend')
 & $py -m pip install -q -r requirements.txt pyinstaller
 & $py -m PyInstaller --noconfirm --clean --onefile --name somachame-moteur `
-    --add-data '../modeles;modeles' --collect-submodules uvicorn `
+    --add-data '../modeles;modeles' --collect-submodules uvicorn --collect-all rapidocr_onnxruntime `
     --hidden-import sqlalchemy.dialects.sqlite --exclude-module psycopg --exclude-module psycopg_binary `
     --exclude-module pytest --exclude-module tkinter `
     --distpath build/dist --workpath build/work --specpath build moteur.py

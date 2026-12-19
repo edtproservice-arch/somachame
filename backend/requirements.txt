@@ -6,3 +6,8 @@ sqlalchemy>=2.0
 psycopg[binary]>=3.2
 pytest>=8
 httpx>=0.27
+# Lecture des rapports CND scannés (OCR local) : poste et serveur local seulement,
+# pas sur Vercel (taille et durée des fonctions).
+pypdf>=5
+pillow>=10
+rapidocr_onnxruntime>=1.2

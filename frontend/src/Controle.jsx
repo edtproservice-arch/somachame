@@ -1,0 +1,469 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  FileScan,
+  Loader2,
+  Plus,
+  Search,
+  ShieldCheck,
+  Upload,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { toast } from 'sonner';
+
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { comparerCnd, etatCnd, lireCnd, suivreCnd } from '@/lib/api';
+import { cn } from '@/lib/utils';
+
+const RESULTATS = {
+  conforme: ['Conforme', 'bg-primary/10 text-primary'],
+  conforme_apres_reparation: ['Conforme après réparation', 'bg-warning/15 text-warning'],
+  non_conforme: ['Non conforme', 'bg-destructive/10 text-destructive'],
+};
+const TYPES = { VT: 'Visuel', PT: 'Ressuage', MT: 'Magnétoscopie' };
+
+/** Page « Contrôle CND » : repères des rapports de contrôle comparés aux pièces des OF du projet. */
+export default function Controle() {
+  const [etat, setEtat] = useState(null);
+  const [lecture, setLecture] = useState(null);       // suivi de la lecture OCR
+  const [controles, setControles] = useState([]);     // repères contrôlés (lus ou saisis)
+  const [projet, setProjet] = useState('');
+  const [resultat, setResultat] = useState(null);
+  const [enCours, setEnCours] = useState(false);
+  const [erreur, setErreur] = useState('');
+
+  useEffect(() => {
+    etatCnd().then(setEtat).catch((e) => setErreur(e.message));
+  }, []);
+
+  // Suivi de la lecture : une requête par seconde tant qu'elle n'est pas finie.
+  useEffect(() => {
+    if (!lecture || lecture.fini) return undefined;
+    const t = setTimeout(async () => {
+      try {
+        const l = await suivreCnd(lecture.id);
+        setLecture(l);
+        if (l.fini) {
+          const lus = l.pages.flatMap((p) => p.reperes);
+          setControles(lus);
+          if (l.erreur) toast.error('Lecture interrompue', { description: l.erreur });
+          else toast.success('Rapport lu', { description: `${lus.length} repères contrôlés sur ${l.total} pages` });
+          const connu = etat?.projets.some((x) => x.code === l.projet);
+          if (l.projet && connu) setProjet(l.projet);
+        }
+      } catch (e) {
+        setLecture((x) => ({ ...x, fini: true, erreur: e.message }));
+      }
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [lecture, etat]);
+
+  async function deposer(fichier) {
+    setErreur('');
+    setResultat(null);
+    setControles([]);
+    try {
+      setLecture(await lireCnd(fichier));
+    } catch (e) {
+      setErreur(e.message);
+    }
+  }
+
+  async function comparer() {
+    setEnCours(true);
+    try {
+      setResultat(await comparerCnd({ projet, controles, projet_lu: lecture?.projet || '' }));
+    } catch (e) {
+      toast.error('Comparaison impossible', { description: e.message });
+    } finally {
+      setEnCours(false);
+    }
+  }
+
+  const projetLu = lecture?.fini ? lecture.projet : '';
+  const projetLuConnu = !projetLu || etat?.projets.some((x) => x.code === projetLu);
+
+  return (
+    <div className="space-y-6">
+      <div className="space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight">Contrôle CND</h1>
+        <p className="text-sm text-muted-foreground">
+          Déposez un rapport de contrôle (VT, ressuage, magnétoscopie) : ses repères sont comparés aux pièces des OF
+          enregistrés du même projet.
+        </p>
+      </div>
+
+      {erreur && (
+        <Alert variant="destructive">
+          <AlertTriangle className="size-4" />
+          <AlertTitle>Erreur</AlertTitle>
+          <AlertDescription>{erreur}</AlertDescription>
+        </Alert>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Card>
+          <CardHeader className="space-y-1">
+            <CardTitle className="text-base">1. Rapport de contrôle</CardTitle>
+            <CardDescription>
+              {etat?.ocr === false
+                ? "La lecture des PDF scannés n'est disponible que dans l'application de bureau : saisissez les repères contrôlés."
+                : 'PDF scanné : les pages sont lues par reconnaissance de texte (environ 10 s par page).'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {etat?.ocr !== false && <DepotPdf onFichier={deposer} desactive={lecture && !lecture.fini} />}
+            {lecture && <SuiviLecture lecture={lecture} />}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="space-y-1">
+            <CardTitle className="text-base">2. Projet</CardTitle>
+            <CardDescription>Les repères sont recherchés dans les OF enregistrés de ce projet.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <Select value={projet} onValueChange={(v) => { setProjet(v); setResultat(null); }}>
+              <SelectTrigger aria-label="Projet">
+                <SelectValue placeholder={etat?.projets.length ? 'Choisir le projet' : 'Aucun OF enregistré'} />
+              </SelectTrigger>
+              <SelectContent>
+                {(etat?.projets ?? []).map((x) => (
+                  <SelectItem key={x.code} value={x.code}>
+                    {x.code} · {x.client || x.projet} · {x.of.length} OF
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {projetLu && (
+              <VerifProjet projetLu={projetLu} libelle={lecture.projet_libelle} projet={projet} connu={projetLuConnu} />
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <ListeControles controles={controles} setControles={(c) => { setControles(c); setResultat(null); }} lecture={lecture} />
+
+      <div className="flex justify-end">
+        <Button onClick={comparer} disabled={enCours || !projet || !controles.length || (lecture && !lecture.fini)}>
+          {enCours ? <Loader2 className="animate-spin" /> : <ShieldCheck />} Comparer avec les OF
+        </Button>
+      </div>
+
+      {resultat && <Resultat r={resultat} />}
+    </div>
+  );
+}
+
+function DepotPdf({ onFichier, desactive }) {
+  const ref = useRef(null);
+  const [survol, setSurvol] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={desactive}
+      onClick={() => ref.current?.click()}
+      onDragOver={(e) => { e.preventDefault(); setSurvol(true); }}
+      onDragLeave={() => setSurvol(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setSurvol(false);
+        const f = e.dataTransfer.files?.[0];
+        if (f) onFichier(f);
+      }}
+      className={cn(
+        'flex w-full flex-col items-center gap-2 rounded-lg border-2 border-dashed px-4 py-8 text-sm text-muted-foreground transition-colors hover:border-primary/50 disabled:opacity-60',
+        survol && 'border-primary bg-primary/5',
+      )}
+    >
+      <Upload className="size-5" />
+      <span>
+        <span className="font-medium text-foreground">Déposez le rapport PDF</span> ou cliquez pour le choisir
+      </span>
+      <input
+        ref={ref}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) onFichier(f);
+          e.target.value = '';
+        }}
+      />
+    </button>
+  );
+}
+
+function SuiviLecture({ lecture }) {
+  const pct = lecture.total ? Math.round((lecture.page / lecture.total) * 100) : 0;
+  const nb = lecture.pages.reduce((n, p) => n + p.reperes.length, 0);
+  return (
+    <div className="space-y-2 rounded-lg border p-3">
+      <div className="flex items-center gap-2 text-sm">
+        {lecture.fini ? (
+          lecture.erreur ? <XCircle className="size-4 text-destructive" /> : <CheckCircle2 className="size-4 text-primary" />
+        ) : (
+          <Loader2 className="size-4 animate-spin text-muted-foreground" />
+        )}
+        <span className="min-w-0 flex-1 truncate font-medium">{lecture.nom}</span>
+        <span className="text-xs text-muted-foreground">
+          page {lecture.page}/{lecture.total} · {nb} repère{nb > 1 ? 's' : ''}
+        </span>
+      </div>
+      {!lecture.fini && <Progress value={pct} className="h-1.5" />}
+      {lecture.erreur && <p className="text-xs text-destructive">{lecture.erreur}</p>}
+    </div>
+  );
+}
+
+function VerifProjet({ projetLu, libelle, projet, connu }) {
+  if (!connu)
+    return (
+      <Alert variant="destructive">
+        <AlertTriangle className="size-4" />
+        <AlertTitle>Projet {libelle || projetLu} : aucun OF enregistré</AlertTitle>
+        <AlertDescription>
+          Le rapport indique le projet {projetLu}, mais aucun OF de ce projet n'est enregistré. Convertissez ses OF avant
+          de comparer, ou choisissez un autre projet en connaissance de cause.
+        </AlertDescription>
+      </Alert>
+    );
+  if (projet && projet !== projetLu)
+    return (
+      <Alert className="border-warning/50 text-warning">
+        <AlertTriangle className="size-4" />
+        <AlertTitle>Projet différent du rapport</AlertTitle>
+        <AlertDescription className="text-foreground">
+          Le rapport indique le projet <strong>{libelle || projetLu}</strong>, vous comparez avec le projet{' '}
+          <strong>{projet}</strong>.
+        </AlertDescription>
+      </Alert>
+    );
+  return (
+    <p className="flex items-center gap-2 text-sm text-muted-foreground">
+      <CheckCircle2 className="size-4 text-primary" /> Projet lu dans le rapport : {libelle || projetLu}
+    </p>
+  );
+}
+
+function ListeControles({ controles, setControles, lecture }) {
+  const [saisie, setSaisie] = useState('');
+  function ajouter(e) {
+    e.preventDefault();
+    const nouveaux = saisie
+      .split(/[\s,;]+/)
+      .map((x) => x.trim().toUpperCase())
+      .filter(Boolean)
+      .map((repere) => ({ repere, page: null, type: '', pv: '', resultat: '' }));
+    if (nouveaux.length) setControles([...controles, ...nouveaux]);
+    setSaisie('');
+  }
+  if (!controles.length && lecture && !lecture.fini) return null;
+  return (
+    <Card>
+      <CardHeader className="space-y-1">
+        <CardTitle className="text-base">Repères contrôlés ({controles.length})</CardTitle>
+        <CardDescription>
+          Vérifiez les repères lus : retirez une erreur de lecture avec ✕, ou ajoutez des repères (séparés par des
+          espaces ou des virgules).
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {controles.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {controles.map((c, i) => (
+              <span
+                key={i}
+                className="inline-flex items-center gap-1 rounded-md border bg-muted/40 py-0.5 pl-2 pr-1 text-xs"
+                title={[c.type && TYPES[c.type], c.pv, c.page && `page ${c.page}`].filter(Boolean).join(' · ')}
+              >
+                <span className="font-mono font-medium">{c.repere}</span>
+                {c.type && <span className="text-muted-foreground">{c.type}</span>}
+                <button
+                  type="button"
+                  className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  onClick={() => setControles(controles.filter((_, j) => j !== i))}
+                  aria-label={`Retirer ${c.repere}`}
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <form onSubmit={ajouter} className="flex gap-2">
+          <Input value={saisie} onChange={(e) => setSaisie(e.target.value)} placeholder="BD16-6, BA1-2…" className="h-8" />
+          <Button type="submit" size="sm" variant="outline" disabled={!saisie.trim()}>
+            <Plus /> Ajouter
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Regroupe les contrôles d'un même repère (plusieurs soudures, plusieurs PV). */
+function grouper(lignes) {
+  const groupes = new Map();
+  for (const l of lignes) {
+    const g = groupes.get(l.cle) ?? { ...l, controles: [] };
+    g.controles.push(l);
+    groupes.set(l.cle, g);
+  }
+  return [...groupes.values()];
+}
+
+const STATUTS = {
+  trouve: ['Dans les OF du projet', 'bg-primary/10 text-primary', CheckCircle2],
+  autre_projet: ["Dans l'OF d'un autre projet", 'bg-warning/15 text-warning', AlertTriangle],
+  absent: ['Absent des OF', 'bg-destructive/10 text-destructive', XCircle],
+};
+
+function Resultat({ r }) {
+  const [recherche, setRecherche] = useState('');
+  const [voirNonControles, setVoirNonControles] = useState(false);
+  const groupes = useMemo(() => grouper(r.lignes), [r]);
+  const visibles = groupes.filter((g) => !recherche || g.repere.toLowerCase().includes(recherche.toLowerCase()));
+  const s = r.resume;
+  return (
+    <div className="space-y-4">
+      {!r.projet_coherent && (
+        <Alert className="border-warning/50 text-warning">
+          <AlertTriangle className="size-4" />
+          <AlertTitle>Le rapport est du projet {r.projet_lu}</AlertTitle>
+          <AlertDescription className="text-foreground">
+            La comparaison a été faite avec les OF du projet {r.projet}.
+          </AlertDescription>
+        </Alert>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Chiffre titre="Repères contrôlés" valeur={groupes.length} detail={`${s.controles} contrôles`} />
+        <Chiffre titre="Dans les OF du projet" valeur={groupes.filter((g) => g.statut === 'trouve').length} ton="text-primary" />
+        <Chiffre
+          titre="Hors projet / absents"
+          valeur={groupes.filter((g) => g.statut !== 'trouve').length}
+          ton={groupes.some((g) => g.statut !== 'trouve') ? 'text-destructive' : ''}
+        />
+        <Chiffre
+          titre="Assemblages contrôlés"
+          valeur={`${s.assemblages_controles}/${s.assemblages_projet}`}
+          detail={`OF ${r.of_du_projet.join(', ') || '—'}`}
+        />
+      </div>
+
+      <div className="flex items-center gap-2">
+        <h2 className="text-base font-semibold">Comparaison · projet {r.projet}</h2>
+        <div className="relative ml-auto w-full sm:w-56">
+          <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Rechercher…" className="h-8 pl-8" />
+        </div>
+      </div>
+      <div className="overflow-x-auto rounded-xl border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/50 text-left text-xs uppercase tracking-wider text-muted-foreground">
+            <tr>
+              <th className="px-5 py-3 font-medium">Repère contrôlé</th>
+              <th className="px-4 py-3 font-medium">Contrôles</th>
+              <th className="px-4 py-3 font-medium">Résultat</th>
+              <th className="px-4 py-3 font-medium">Dans l'OF</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {visibles.map((g) => {
+              const [libelle, ton, Icone] = STATUTS[g.statut];
+              const resultats = [...new Set(g.controles.map((c) => c.resultat).filter(Boolean))];
+              return (
+                <tr key={g.cle} className="align-top hover:bg-muted/30">
+                  <td className="px-5 py-3">
+                    <p className="font-mono font-medium">{g.repere}</p>
+                    {g.of_indique && <p className="text-xs text-muted-foreground">OF {g.of_indique} indiqué</p>}
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap gap-1">
+                      {[...new Set(g.controles.map((c) => c.type).filter(Boolean))].map((t) => (
+                        <Badge key={t} variant="secondary" className="font-normal" title={TYPES[t]}>
+                          {t} · {g.controles.filter((c) => c.type === t).length}
+                        </Badge>
+                      ))}
+                    </div>
+                    <p className="mt-1 max-w-56 truncate text-xs text-muted-foreground" title={[...new Set(g.controles.map((c) => c.pv).filter(Boolean))].join('\n')}>
+                      {[...new Set(g.controles.map((c) => c.pv || (c.page ? `page ${c.page}` : 'saisi')))].join(', ')}
+                    </p>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap gap-1">
+                      {resultats.length ? (
+                        resultats.map((x) => (
+                          <span key={x} className={cn('rounded-md px-1.5 py-0.5 text-xs font-medium', RESULTATS[x]?.[1])}>
+                            {RESULTATS[x]?.[0] ?? x}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium', ton)}>
+                      <Icone className="size-3" /> {libelle}
+                    </span>
+                    {g.of.slice(0, 2).map((o) => (
+                      <p key={`${o.num_of}-${o.repere}`} className="mt-1 text-xs text-muted-foreground">
+                        {g.statut === 'autre_projet' && `Projet ${o.code_affaire} · `}OF {o.num_of} · {o.repere}
+                        {o.designation && ` · ${o.designation}`}
+                      </p>
+                    ))}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {r.non_controles.length > 0 && (
+        <Card>
+          <button
+            type="button"
+            onClick={() => setVoirNonControles((v) => !v)}
+            className="flex w-full items-center gap-2 px-5 py-3 text-left text-sm font-medium"
+          >
+            <FileScan className="size-4 text-muted-foreground" />
+            {r.non_controles.length} assemblage{r.non_controles.length > 1 ? 's' : ''} du projet sans contrôle dans ce rapport
+            <ChevronDown className={cn('ml-auto size-4 transition-transform', voirNonControles && 'rotate-180')} />
+          </button>
+          {voirNonControles && (
+            <CardContent className="flex flex-wrap gap-1.5 pt-0">
+              {r.non_controles.map((a) => (
+                <Badge key={`${a.num_of}-${a.repere}`} variant="outline" className="font-normal" title={a.designation}>
+                  <span className="font-mono">{a.repere}</span>
+                  <span className="ml-1 text-muted-foreground">OF {a.num_of}</span>
+                </Badge>
+              ))}
+            </CardContent>
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function Chiffre({ titre, valeur, detail, ton }) {
+  return (
+    <Card className="p-4">
+      <p className="text-xs text-muted-foreground">{titre}</p>
+      <p className={cn('mt-1 text-2xl font-semibold tracking-tight', ton)}>{valeur}</p>
+      {detail && <p className="truncate text-xs text-muted-foreground">{detail}</p>}
+    </Card>
+  );
+}

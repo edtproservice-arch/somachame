@@ -34,7 +34,9 @@ from __future__ import annotations
 import base64
 import json
 import os
+import threading
 import time
+import uuid
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -624,6 +626,115 @@ def importer_reference(d: dict = Body(...), _: dict = Depends(utilisateur)):
         return {"applique": STOCKAGE.importer_reference(d)}
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(400, f"Référence illisible : {e}") from e
+
+
+# ─────────────────────────── Contrôle CND ───────────────────────────
+# Rapports de contrôle (PDF scannés) lus par OCR local, puis comparés aux
+# repères des OF enregistrés du même projet.
+
+import cnd  # noqa: E402
+
+_LECTURES: dict[str, dict] = {}            # lectures OCR en cours / finies (mémoire du processus)
+_REPERES_OF: dict[str, tuple[str, list]] = {}  # cache : clé projet → (modifie_le, repères)
+TAILLE_MAX_CND = 40 * 1024 * 1024
+
+
+def _reperes_des_of() -> list[cnd.RepereOF]:
+    """Repères de tous les OF enregistrés : assemblages (liste d'expédition) et pièces."""
+    from traitement import lire_of
+
+    tous: list[cnd.RepereOF] = []
+    for p in STOCKAGE.lister():
+        cache = _REPERES_OF.get(p["cle"])
+        if not cache or cache[0] != p["modifie_le"]:
+            f = STOCKAGE.fichier(p["cle"], "of")
+            reperes = []
+            try:
+                of = lire_of(f[1]) if f else None
+            except Exception:  # noqa: BLE001 — OF illisible : ignoré
+                of = None
+            if of:
+                vus = set()
+                for niveau, lignes in (("assemblage", of.expedition), ("piece", of.assemblage), ("piece", of.debitage)):
+                    for l in lignes:
+                        if l.repere and l.repere not in vus:
+                            vus.add(l.repere)
+                            reperes.append(cnd.RepereOF(l.repere, p["code_affaire"], p["num_of"],
+                                                        l.designation or l.profil or "", niveau))
+            cache = _REPERES_OF[p["cle"]] = (p["modifie_le"], reperes)
+        tous += cache[1]
+    return tous
+
+
+@app.get("/api/cnd")
+def etat_cnd(_: dict = Depends(utilisateur)):
+    projets: dict[str, dict] = {}
+    for p in STOCKAGE.lister():
+        x = projets.setdefault(p["code_affaire"], {"code": p["code_affaire"], "client": p["client"],
+                                                    "projet": p["projet"], "of": []})
+        x["of"].append(p["num_of"])
+    return {"ocr": cnd.ocr_disponible(), "projets": sorted(projets.values(), key=lambda x: x["code"])}
+
+
+@app.post("/api/cnd/lire")
+async def lire_cnd(fichier: UploadFile = File(...), _: dict = Depends(utilisateur)):
+    if not cnd.ocr_disponible():
+        raise HTTPException(501, "La lecture des PDF scannés (OCR) n'est disponible que dans l'application "
+                                 "de bureau. Saisissez les repères contrôlés.")
+    if not (fichier.filename or "").lower().endswith(".pdf"):
+        raise HTTPException(400, "Déposez le rapport de contrôle en PDF.")
+    pdf = await fichier.read()
+    if len(pdf) > TAILLE_MAX_CND:
+        raise HTTPException(413, "PDF trop volumineux (40 Mo maximum).")
+    try:
+        total = cnd.nombre_pages(pdf)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"PDF illisible : {e}") from e
+    ident = uuid.uuid4().hex
+    etat = _LECTURES[ident] = {"id": ident, "nom": fichier.filename, "page": 0, "total": total,
+                               "fini": False, "erreur": "", "pages": []}
+
+    def avancer(i, n, page):
+        etat["page"] = i
+        etat["pages"].append({**cnd.asdict(page), "reperes": [cnd.asdict(r) for r in page.reperes]})
+
+    def travail():
+        try:
+            pages = cnd.lire_rapport(pdf, avancer)
+            etat["projet"], etat["projet_libelle"] = cnd.projet_du_rapport(pages)
+        except Exception as e:  # noqa: BLE001
+            etat["erreur"] = f"Lecture interrompue : {e}"
+        etat["fini"] = True
+
+    threading.Thread(target=travail, daemon=True).start()
+    return etat
+
+
+@app.get("/api/cnd/lire/{ident}")
+def suivre_cnd(ident: str, _: dict = Depends(utilisateur)):
+    etat = _LECTURES.get(ident)
+    if not etat:
+        raise HTTPException(404, "Lecture introuvable (l'application a peut-être redémarré).")
+    return etat
+
+
+@app.post("/api/cnd/comparer")
+def comparer_cnd(d: dict = Body(...), _: dict = Depends(utilisateur)):
+    projet = str(d.get("projet") or "").strip()
+    controles = [c for c in d.get("controles") or [] if str(c.get("repere") or "").strip()]
+    if not projet:
+        raise HTTPException(400, "Choisissez le projet à comparer.")
+    if not controles:
+        raise HTTPException(400, "Aucun repère contrôlé à comparer.")
+    reperes = _reperes_des_of()
+    resultat = cnd.comparer(controles, reperes, projet)
+    of_du_projet = sorted({r.num_of for r in reperes if r.code_affaire == projet})
+    resultat["projet"] = projet
+    resultat["of_du_projet"] = of_du_projet
+    projet_lu = str(d.get("projet_lu") or "").strip()
+    resultat["projet_lu"] = projet_lu
+    resultat["projet_coherent"] = not projet_lu or projet_lu == projet
+    return resultat
 
 
 @app.get("/api/synchro")

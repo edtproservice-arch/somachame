@@ -180,3 +180,25 @@ export const exporterReferences = () => appel('/api/references/excel');
 /** Refait la conversion d'un OF enregistré avec les références disponibles maintenant. */
 export const regenererProjet = (cle) =>
   appel(`/api/projets/${encodeURIComponent(cle)}/regenerer`, { method: 'POST' });
+
+// ───────────────────────────── Contrôle CND ─────────────────────────────
+
+export const etatCnd = () => appel('/api/cnd');
+/** Envoie un rapport PDF scanné : la lecture OCR se fait en arrière-plan (suivreCnd). */
+export async function lireCnd(fichier) {
+  const donnees = new FormData();
+  donnees.append('fichier', fichier);
+  const adresse = await base();
+  let r;
+  try {
+    r = await fetch(`${adresse}/api/cnd/lire`, { method: 'POST', body: donnees, headers: entetes() });
+  } catch {
+    throw new Error('Le serveur Python est injoignable.');
+  }
+  if (r.status === 401) sessionExpiree();
+  if (!r.ok) throw new Error(await erreurDe(r));
+  return r.json();
+}
+export const suivreCnd = (id) => appel(`/api/cnd/lire/${id}`);
+export const comparerCnd = (corps) =>
+  appel('/api/cnd/comparer', { method: 'POST', body: JSON.stringify(corps) });
