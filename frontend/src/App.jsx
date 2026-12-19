@@ -135,6 +135,11 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
       setResultat(r);
       setRefsSaisies(refsManuelles);
       const ou = r.projet?.base === 'en_ligne' ? 'en ligne' : 'sur ce poste';
+      if (r.refs_enregistrees?.length)
+        toast.success(
+          r.refs_enregistrees.length > 1 ? `${r.refs_enregistrees.length} références enregistrées` : 'Référence enregistrée',
+          { description: r.refs_enregistrees.map((x) => `${x.profil} → ${x.ref}`).join(' · ') + ' · ajoutée à REF' },
+        );
       if (r.projet?.erreur) toast.warning('Canevas générés', { description: r.projet.erreur });
       else
         toast.success('Canevas générés', {
@@ -609,7 +614,8 @@ function RefsManquantes({ manquants, refsSaisies, enCours, onAppliquer }) {
         {manquants.length > 0 && (
           <CardDescription>
             Ces profils n'existent pas dans la feuille REF. Saisissez leur référence article Odoo,
-            puis régénérez : elle sera utilisée comme composant dans DEBITAGE NOMENC.
+            puis régénérez : elle sera utilisée dans DEBITAGE NOMENC, ajoutée à la feuille REF du canevas
+            et enregistrée en base pour les prochains OF.
           </CardDescription>
         )}
       </CardHeader>
@@ -640,7 +646,7 @@ function RefsManquantes({ manquants, refsSaisies, enCours, onAppliquer }) {
           {Object.keys(refsSaisies).length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-sm">
               <CheckCircle2 className="size-4 text-primary" />
-              <span className="text-muted-foreground">Appliquées :</span>
+              <span className="text-muted-foreground">Enregistrées dans REF :</span>
               {Object.entries(refsSaisies).map(([p, ref]) => (
                 <Badge key={p} variant="secondary" className="font-normal">
                   {p} → {ref}

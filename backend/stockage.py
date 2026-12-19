@@ -62,6 +62,19 @@ reglages = Table(
 )
 
 # Poste : projets supprimés ici, à supprimer aussi en ligne au prochain passage.
+# Références saisies dans l'application pour les profils absents de la feuille
+# REF du canevas : elles complètent le référentiel pour toutes les conversions.
+references = Table(
+    "references_ref", meta,
+    Column("cle", String(120), primary_key=True),  # profil normalisé
+    Column("ref", String(120)),
+    Column("designation", Text),   # le profil tel qu'écrit dans l'OF (colonne DESIGNATION de REF)
+    Column("nuance", String(60)),
+    Column("auteur", String(60)),
+    Column("modifie_le", String(32), index=True),
+    Column("synchronise_le", String(32)),  # poste seulement
+)
+
 supprimes = Table(
     "supprimes", meta,
     Column("cle", String(80), primary_key=True),
@@ -262,6 +275,51 @@ class Stockage:
     def marquer_envoye(self, cle: str, modifie_le: str) -> None:
         with self.engine.begin() as c:
             c.execute(update(projets).where(projets.c.cle == cle).values(synchronise_le=modifie_le))
+
+    # ── Références ajoutées au référentiel REF ────────────────────────────
+
+    CHAMPS_REF = ("cle", "ref", "designation", "nuance", "auteur", "modifie_le")
+
+    def enregistrer_reference(self, cle: str, ref: str, designation: str, nuance: str, auteur: str) -> None:
+        """Ajoute ou remplace la référence d'un profil."""
+        ligne = dict(cle=cle, ref=ref, designation=designation, nuance=nuance, auteur=auteur,
+                     modifie_le=maintenant(), synchronise_le=None)
+        with self.engine.begin() as c:
+            if c.execute(select(references.c.cle).where(references.c.cle == cle)).first():
+                c.execute(update(references).where(references.c.cle == cle).values(**ligne))
+            else:
+                c.execute(insert(references).values(**ligne))
+
+    def references(self) -> list[dict]:
+        q = select(*[references.c[n] for n in self.CHAMPS_REF]).order_by(references.c.designation)
+        with self.engine.connect() as c:
+            return [dict(l._mapping) for l in c.execute(q)]
+
+    def importer_reference(self, d: dict, synchronise: bool = False) -> bool:
+        """Copie une référence venue de l'autre base si elle est plus récente."""
+        ligne = {n: d.get(n) for n in self.CHAMPS_REF}
+        if not ligne["cle"] or not ligne["ref"] or not ligne["modifie_le"]:
+            raise ValueError("référence incomplète")
+        ligne["synchronise_le"] = ligne["modifie_le"] if synchronise else None
+        with self.engine.begin() as c:
+            actuel = c.execute(select(references.c.modifie_le).where(references.c.cle == ligne["cle"])).first()
+            if actuel and actuel[0] >= ligne["modifie_le"]:
+                return False
+            if actuel:
+                c.execute(update(references).where(references.c.cle == ligne["cle"]).values(**ligne))
+            else:
+                c.execute(insert(references).values(**ligne))
+        return True
+
+    def references_a_envoyer(self) -> list[dict]:
+        q = select(*[references.c[n] for n in self.CHAMPS_REF]).where(
+            or_(references.c.synchronise_le.is_(None), references.c.synchronise_le < references.c.modifie_le))
+        with self.engine.connect() as c:
+            return [dict(l._mapping) for l in c.execute(q)]
+
+    def marquer_reference_envoyee(self, cle: str, modifie_le: str) -> None:
+        with self.engine.begin() as c:
+            c.execute(update(references).where(references.c.cle == cle).values(synchronise_le=modifie_le))
 
     # ── Réglages du poste ──────────────────────────────────────────────────
 

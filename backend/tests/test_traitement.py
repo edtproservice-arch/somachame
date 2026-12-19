@@ -170,3 +170,26 @@ def test_reference_saisie_pour_profil_absent():
     ws = openpyxl.load_workbook(io.BytesIO(r2.nomenclature))["DEBITAGE NOMENC"]
     composants = {row[7] for row in ws.iter_rows(min_row=2, values_only=True)}
     assert "[MA-REF]" in composants
+
+
+def test_reference_saisie_ajoutee_a_ref():
+    """La référence saisie est ajoutée en fin du tableau REF ; une référence déjà
+    enregistrée (base) sert de composant et figure aussi dans REF."""
+    of = Path("D:/SOMACHAME/Ordre de fabrication  OF;0198-Rev 00.xlsx")
+    if not of.exists():
+        pytest.skip("OF réel absent")
+    refs = [x for x in traitement.charger_referentiel() if x.designation != "HEA100"]
+    n = len(traitement.charger_referentiel())
+
+    r = traitement.traiter(of.read_bytes(), refs=refs, refs_manuelles={"HEA100": "MA-REF"})
+    assert [(a.ref, a.designation) for a in r.refs_saisies] == [("MA-REF", "HEA100")]
+    ws = openpyxl.load_workbook(io.BytesIO(r.nomenclature))["REF"]
+    assert next(iter(ws.tables.values())).ref == f"A1:C{n + 2}"
+    assert [c.value for c in ws[n + 2]] == ["MA-REF", "HEA100", r.refs_saisies[0].nuance]
+
+    # Conversion suivante : la référence vient de la base, sans saisie.
+    ajoutee = traitement.RefArticle("MA-REF", "HEA100", "S275JR")
+    r2 = traitement.traiter(of.read_bytes(), refs=refs, ajoutees=[ajoutee])
+    assert not r2.manquants and not r2.refs_saisies
+    ws = openpyxl.load_workbook(io.BytesIO(r2.nomenclature))["REF"]
+    assert [c.value for c in ws[n + 2]] == ["MA-REF", "HEA100", "S275JR"]

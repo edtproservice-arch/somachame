@@ -47,7 +47,7 @@ from fastapi.staticfiles import StaticFiles
 from comptes import Comptes, creer_jeton, lire_jeton
 from stockage import FICHIERS, Stockage, url_depuis_environnement
 from synchro import Synchro
-from traitement import CATEGORIES, ErreurOF, charger_referentiel, traiter
+from traitement import CATEGORIES, ErreurOF, RefArticle, _norm, charger_referentiel, traiter
 
 # Vercel refuse un corps de requête de plus de 4,5 Mo ; un OF en fait ~100 Ko.
 TAILLE_MAX = 4 * 1024 * 1024
@@ -61,6 +61,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 REFERENTIEL = charger_referentiel()  # lu une fois par instance : ~940 lignes
+
+
+def references_ajoutees() -> list[RefArticle]:
+    """Références enregistrées depuis l'application (base), en complément de REF."""
+    if STOCKAGE is None:
+        return []
+    try:
+        return [RefArticle(r["ref"], r["designation"] or "", r["nuance"] or "") for r in STOCKAGE.references()]
+    except Exception:  # noqa: BLE001 — la conversion se fait quand même avec REF seule
+        return []
 
 # Base des projets et des comptes : en ligne (PostgreSQL) ou sur le poste (SQLite).
 _url = url_depuis_environnement()
@@ -226,10 +236,20 @@ async def convertir(
     debut = time.perf_counter()
     try:
         r = traiter(contenu, code_projet, source, categorie, refs=REFERENTIEL,
-                    refs_manuelles={str(k): str(v) for k, v in manuelles.items()})
+                    refs_manuelles={str(k): str(v) for k, v in manuelles.items()},
+                    ajoutees=references_ajoutees())
     except ErreurOF as e:
         raise HTTPException(422, str(e)) from e
     duree = time.perf_counter() - debut
+
+    # Références saisies : enregistrées en base pour toutes les conversions suivantes.
+    refs_enregistrees = []
+    for a in r.refs_saisies:
+        try:
+            STOCKAGE.enregistrer_reference(_norm(a.designation), a.ref, a.designation, a.nuance, u["identifiant"])
+            refs_enregistrees.append({"profil": a.designation, "ref": a.ref, "nuance": a.nuance})
+        except Exception:  # noqa: BLE001
+            pass
 
     projet = {"enregistre": False, "base": STOCKAGE.type}
     try:
@@ -251,6 +271,7 @@ async def convertir(
             "nb_expedition": len(of.expedition), "nb_assemblage": len(of.assemblage),
             "nb_debitage": len(of.debitage),
         },
+        "refs_enregistrees": refs_enregistrees,
         "parametres": {"code_projet": r.parametres.code_projet, "source": r.parametres.source,
                        "categorie": r.parametres.categorie},
         "produit": {
@@ -455,6 +476,23 @@ def _synchro() -> Synchro:
     if SYNCHRO is None:
         raise HTTPException(404, "Pas de synchronisation : ce serveur est la base en ligne.")
     return SYNCHRO
+
+
+# ─────────────────────────── Référentiel ajouté ───────────────────────────
+
+
+@app.get("/api/references")
+def lister_references(_: dict = Depends(utilisateur)):
+    """Références ajoutées depuis l'application (aussi utilisé par la synchronisation)."""
+    return STOCKAGE.references()
+
+
+@app.post("/api/references/importer")
+def importer_reference(d: dict = Body(...), _: dict = Depends(utilisateur)):
+    try:
+        return {"applique": STOCKAGE.importer_reference(d)}
+    except (ValueError, KeyError, TypeError) as e:
+        raise HTTPException(400, f"Référence illisible : {e}") from e
 
 
 @app.get("/api/synchro")

@@ -537,8 +537,29 @@ def construire_canva_produit(of: DonneesOF, p: Parametres) -> tuple[bytes, dict]
     return _octets(wb), compte
 
 
+def _ajouter_a_ref(ws, articles: list[RefArticle]) -> None:
+    """Ajoute des lignes à la fin du tableau de la feuille REF, au style de la dernière ligne."""
+    if not articles:
+        return
+    table = next(iter(ws.tables.values()))
+    premiere, derniere = table.ref.split(":")
+    fin = int(re.sub(r"\D", "", derniere))
+    modele = [ws.cell(fin, c) for c in range(1, 4)]
+    for i, a in enumerate(articles, start=1):
+        for c, valeur in enumerate((a.ref, a.designation, a.nuance), start=1):
+            cell = ws.cell(fin + i, c, valeur)
+            cell._style = copy(modele[c - 1]._style)
+            cell.number_format = "General"
+    table.ref = f"{premiere}:C{fin + len(articles)}"
+    if table.autoFilter is not None:
+        table.autoFilter.ref = table.ref
+
+
 def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefArticle],
-                                  manuelles: dict[str, str] | None = None) -> tuple[bytes, dict, list[str], list[dict]]:
+                                  manuelles: dict[str, str] | None = None,
+                                  ajoutees: list[RefArticle] | None = None,
+                                  ) -> tuple[bytes, dict, list[str], list[dict], list[RefArticle]]:
+    """ajoutees : références enregistrées depuis l'application, écrites dans REF."""
     wb = load_workbook(CANEVAS_NOMENCLATURE)
     code = _nombre(p.code_projet)
     source = _nombre(p.source)
@@ -549,8 +570,11 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
     ws = wb["LITE DEBITAGE"]
     lite_deb, nomenc_deb = [], []
     introuvables: dict[str, list[Ligne]] = {}
+    saisies: dict[str, RefArticle] = {}  # références saisies utilisées par cet OF
     for l in of.debitage:
         comp, trouve = composant_debitage(l, refs, manuelles)
+        if manuelles and not _est_tole(l.profil) and _norm(l.profil) in manuelles:
+            saisies.setdefault(_norm(l.profil), RefArticle(comp, l.profil, l.qualite))
         if not trouve:
             introuvables.setdefault(l.profil, []).append(l)
         dim = _dimensions_tole(l.profil) if _est_tole(l.profil) else None
@@ -732,7 +756,10 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
         "finition": len(reperes),
         "peinture": len(reperes),
     }
-    return _octets(wb), compte, alertes, refs_manquantes
+    # REF : le référentiel du canevas, complété des références ajoutées depuis
+    # l'application (celles enregistrées en base, puis celles saisies ici).
+    _ajouter_a_ref(wb["REF"], [a for a in (ajoutees or []) if _norm(a.designation) not in saisies] + list(saisies.values()))
+    return _octets(wb), compte, alertes, refs_manquantes, list(saisies.values())
 
 
 # ───────────────────────────── Point d'entrée ─────────────────────────────
@@ -748,6 +775,7 @@ class Resultat:
     compte_nomenclature: dict
     alertes: list[str]
     manquants: list[dict] = field(default_factory=list)  # profils absents de REF
+    refs_saisies: list[RefArticle] = field(default_factory=list)  # saisies utilisées, à enregistrer
 
     @property
     def suffixe(self) -> str:
@@ -755,8 +783,11 @@ class Resultat:
 
 
 def traiter(contenu: bytes, code_projet: str = "", source: str = "", categorie: str = "",
-            refs: list[RefArticle] | None = None, refs_manuelles: dict[str, str] | None = None) -> Resultat:
-    """refs_manuelles : {profil: référence} saisis pour les profils absents de REF."""
+            refs: list[RefArticle] | None = None, refs_manuelles: dict[str, str] | None = None,
+            ajoutees: list[RefArticle] | None = None) -> Resultat:
+    """refs_manuelles : {profil: référence} saisis pour les profils absents de REF.
+    ajoutees : références déjà ajoutées depuis l'application (base), recherchées
+    après celles du canevas et écrites dans sa feuille REF."""
     of = lire_of(contenu)
     p = Parametres(
         code_projet=(code_projet or of.code_affaire).strip(),
@@ -767,11 +798,11 @@ def traiter(contenu: bytes, code_projet: str = "", source: str = "", categorie: 
         raise ErreurOF("Code projet introuvable dans DONNEES (CODE AFFAIRE) : renseignez-le.")
     if not p.source:
         raise ErreurOF("N° d'OF introuvable dans DONNEES (N° OF) : renseignez-le.")
-    refs = refs if refs is not None else charger_referentiel()
+    refs = (refs if refs is not None else charger_referentiel()) + list(ajoutees or [])
     produit, cp = construire_canva_produit(of, p)
     manuelles = {_norm(k): v.strip() for k, v in (refs_manuelles or {}).items() if v and v.strip()}
-    nomenc, cn, alertes, manquants = construire_canva_nomenclature(of, p, refs, manuelles)
-    return Resultat(of, p, produit, nomenc, cp, cn, alertes, manquants)
+    nomenc, cn, alertes, manquants, saisies = construire_canva_nomenclature(of, p, refs, manuelles, ajoutees)
+    return Resultat(of, p, produit, nomenc, cp, cn, alertes, manquants, saisies)
 
 
 if __name__ == "__main__":

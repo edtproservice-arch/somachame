@@ -194,6 +194,24 @@ def test_synchronisation_aller_retour(tmp_path, site):
     assert poste_b.lister()[0]["en_attente"] is False
 
 
+def test_references_synchronisees(tmp_path, site):
+    """Une référence ajoutée sur un poste part en ligne et arrive sur l'autre poste."""
+    a = Stockage(f"sqlite:///{(tmp_path / 'ra.db').as_posix()}")
+    a.enregistrer_reference("rond18", "ROND0018", "ROND18", "S235JR", "admin")
+    sa = Synchro(a, site)
+    sa.definir_jeton(_jeton(site))
+    sa.passage()
+    assert a.references_a_envoyer() == []
+    assert [r["ref"] for r in appel(site + "/api/references", jeton=_jeton(site))] == ["ROND0018"]
+
+    b = Stockage(f"sqlite:///{(tmp_path / 'rb.db').as_posix()}")
+    sb = Synchro(b, site)
+    sb.definir_jeton(_jeton(site))
+    sb.passage()
+    assert [(r["ref"], r["designation"], r["nuance"]) for r in b.references()] == [("ROND0018", "ROND18", "S235JR")]
+    assert b.references_a_envoyer() == []
+
+
 def test_suppression_propagee(tmp_path, site):
     r = _resultat()
     a = Stockage(f"sqlite:///{(tmp_path / 'a.db').as_posix()}")

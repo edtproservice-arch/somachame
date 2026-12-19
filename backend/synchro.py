@@ -112,6 +112,16 @@ class Synchro:
                             recus += 1
                 for cle in set(self.s.synchronises()) - set(distant):
                     self.s.supprimer(cle, propager=False)
+                # Références ajoutées au référentiel REF : la plus récente gagne.
+                refs_distantes = {r["cle"]: r for r in self._appel("GET", "/api/references")}
+                for r in self.s.references_a_envoyer():
+                    if refs_distantes.get(r["cle"], {}).get("modifie_le", "") < r["modifie_le"]:
+                        self._appel("POST", "/api/references/importer", r)
+                    self.s.marquer_reference_envoyee(r["cle"], r["modifie_le"])
+                locales = {r["cle"]: r["modifie_le"] for r in self.s.references()}
+                for cle, r in refs_distantes.items():
+                    if locales.get(cle, "") < r["modifie_le"]:
+                        self.s.importer_reference(r, synchronise=True)
                 self.etat.update(en_ligne=True, erreur="")
             except urllib.error.HTTPError as e:
                 detail = ""
