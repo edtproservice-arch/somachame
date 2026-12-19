@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass, field
 
 RE_REPERE = re.compile(r"(?:\d+-)*[A-Z]{1,4}-?\d+(?:-\d+)*")
 RE_MATIERE = re.compile(r"S\d{3}(?:JR|J0|J2)?|S\d{1,2}")  # S275, S275JR, et soudures S1…S4
-RE_PV = re.compile(r"\d{3}\.ITC\.\d{3}\.(?:VT|PT|MT|UT|RT)\.\d{3}[./]\d{2,3}", re.I)
+RE_PV = re.compile(r"\d{3}\.[A-Z]{2,5}\.\d{3}\.(?:VT|PT|MT|UT|RT)\.\d{3}[./]\d{2,3}", re.I)
 
 _OCR = None
 
@@ -138,10 +138,17 @@ def _type_page(textes: str) -> str:
     return ""
 
 
-def _est_repere(t: str) -> bool:
+RE_PROFIL = re.compile(r"(?:HE[ABM]|IPE|IPN|UPN|UPE|UAP|PL|TN|TR|ROND|L)\d")
+
+
+def _est_repere(t: str, court: bool = False) -> bool:
+    """Repère de pièce. court=True accepte aussi « PR1 », « P4 » (colonne repère d'un PV VT)."""
     s = _simple(t).strip(".:;")
-    return bool(RE_REPERE.fullmatch(s)) and not RE_MATIERE.fullmatch(s) and "-" in s or bool(
-        re.fullmatch(r"[A-Z]{1,4}\d+-\d+", s))
+    if bool(RE_REPERE.fullmatch(s)) and not RE_MATIERE.fullmatch(s) and "-" in s or bool(
+            re.fullmatch(r"[A-Z]{1,4}\d+-\d+", s)):
+        return True
+    return court and bool(re.fullmatch(r"[A-Z]{1,4}\d{1,3}", s)) and not RE_MATIERE.fullmatch(s) \
+        and not RE_PROFIL.match(s)
 
 
 def _resultat_coche(img, y: float, colonnes: dict[str, float]) -> str:
@@ -176,17 +183,20 @@ def lire_page(img, numero: int) -> PageLue:
         fin = next((b.y for b in boites if _simple(b.texte).startswith("DESIGNATIONDESDEFAUTS")), 1e9)
         colonnes = {}
         for b in boites:
-            s = _simple(b.texte)
-            if s.startswith("CONFORMEAPRES"):
-                colonnes["conforme_apres_reparation"] = b.x
-            elif s == "NONCONFORME":
-                colonnes["non_conforme"] = b.x
-            elif s == "CONFORME":
-                colonnes["conforme"] = b.x
+            s = re.sub(r"[^A-Z]", "", _simple(b.texte))
+            # Tolère les fautes d'OCR (« Confome », « Nonconfome »…).
+            if re.match(r"^CO[NM]F\w{0,4}APR", s):
+                colonnes.setdefault("conforme_apres_reparation", b.x)
+            elif re.fullmatch(r"NONCO[NM]F\w{1,4}", s):
+                colonnes.setdefault("non_conforme", b.x)
+            elif re.fullmatch(r"CO[NM]F[OR]{0,2}[MN]E?", s) or s == "CONFORME":
+                colonnes.setdefault("conforme", b.x)
         y0 = entete.y if entete else 0
         x_max = (min(colonnes.values()) - 40) if colonnes else 1e9
+        # Repères courts (« PR1 ») seulement sous l'entête « Repère de la pièce ».
+        x_col = entete.x + 150 if entete else 0
         for b in sorted(boites, key=lambda b: b.y):
-            if y0 < b.y < fin and b.x < x_max and _est_repere(b.texte):
+            if y0 < b.y < fin and b.x < x_max and _est_repere(b.texte, court=b.x < x_col):
                 res = _resultat_coche(img, b.y, colonnes) if len(colonnes) == 3 else ""
                 page.reperes.append(RepereControle(_simple(b.texte).strip(".:;"), numero, "VT", page.pv, res))
     elif page.type in ("PT", "MT"):

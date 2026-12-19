@@ -6,7 +6,7 @@
 
 const RE_REPERE = /^(?:\d+-)*[A-Z]{1,4}-?\d+(?:-\d+)*$/;
 const RE_MATIERE = /^(?:S\d{3}(?:JR|J0|J2)?|S\d{1,2})$/;
-const RE_PV = /\d{3}\.ITC\.\d{3}\.(?:VT|PT|MT|UT|RT)\.\d{3}[./]\d{2,3}/i;
+const RE_PV = /\d{3}\.[A-Z]{2,5}\.\d{3}\.(?:VT|PT|MT|UT|RT)\.\d{3}[./]\d{2,3}/i;
 const TAILLE = 2200; // plus grand côté de la page dessinée (px)
 
 const simple = (t) =>
@@ -27,9 +27,13 @@ function nettoyer(t) {
   return s;
 }
 
-function estRepere(t) {
+const RE_PROFIL = /^(?:HE[ABM]|IPE|IPN|UPN|UPE|UAP|PL|TN|TR|ROND|L)\d/;
+
+/** Repère de pièce. court=true accepte aussi « PR1 », « P4 » (colonne repère d'un PV VT). */
+function estRepere(t, court = false) {
   const s = nettoyer(t);
-  return (RE_REPERE.test(s) && !RE_MATIERE.test(s) && s.includes('-')) || /^[A-Z]{1,4}\d+-\d+$/.test(s);
+  if ((RE_REPERE.test(s) && !RE_MATIERE.test(s) && s.includes('-')) || /^[A-Z]{1,4}\d+-\d+$/.test(s)) return true;
+  return court && /^[A-Z]{1,4}\d{1,3}$/.test(s) && !RE_MATIERE.test(s) && !RE_PROFIL.test(s);
 }
 
 function typePage(texte) {
@@ -90,11 +94,11 @@ function analyser(lignes, ctx, numero, echelle) {
     // Colonnes de résultat : « Conforme », « Non conforme », « Conforme après réparation ».
     const colonnes = {};
     for (const m of mots) {
-      if (simple(m.texte) !== 'CONFORME') continue;
+      if (!/^CO[NM]F[OR]{0,2}[MN]E?$/.test(simple(m.texte).replace(/[^A-Z]/g, ''))) continue; // tolère « Confome »
       const ligne = lignes[m.il].words;
-      const avant = simple(ligne[m.iw - 1]?.text);
+      const avant = simple(ligne[m.iw - 1]?.text).replace(/[^A-Z]/g, '');
       const apres = simple(ligne[m.iw + 1]?.text);
-      if (apres.startsWith('APRES')) colonnes.conforme_apres_reparation ??= m.x;
+      if (apres.startsWith('APR')) colonnes.conforme_apres_reparation ??= m.x;
       else if (avant === 'NON') colonnes.non_conforme ??= (m.x + (ligne[m.iw - 1].bbox.x0 + ligne[m.iw - 1].bbox.x1) / 2) / 2;
       else colonnes.conforme ??= m.x;
     }
@@ -103,7 +107,8 @@ function analyser(lignes, ctx, numero, echelle) {
       ? Math.min(...Object.values(colonnes)) - 40 * echelle
       : ctx.canvas.width * 0.3;
     for (const m of [...mots].sort((a, b) => a.y - b.y)) {
-      if (m.y > y0 && m.y < y1 && m.x < xMax && estRepere(m.texte)) {
+      const court = entete ? m.x < (entete.bbox.x0 + entete.bbox.x1) / 2 + 150 * echelle : m.x < ctx.canvas.width * 0.2;
+      if (m.y > y0 && m.y < y1 && m.x < xMax && estRepere(m.texte, court)) {
         const resultat = Object.keys(colonnes).length === 3 ? resultatCoche(ctx, m.y, colonnes, echelle) : '';
         page.reperes.push({ repere: nettoyer(m.texte), page: numero, type: 'VT', pv: page.pv, resultat });
       }
