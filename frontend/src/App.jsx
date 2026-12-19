@@ -3,13 +3,17 @@ import {
   AlertTriangle,
   Boxes,
   CheckCircle2,
+  Cloud,
+  CloudOff,
   Download,
   FileSpreadsheet,
   FolderOpen,
   KeyRound,
   Loader2,
+  LogOut,
   RotateCcw,
   Upload,
+  Users,
   Workflow,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -21,11 +25,62 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Toaster } from '@/components/ui/sonner';
-import { convertir, estBureau, preparer, telecharger } from '@/lib/api';
+import Connexion from '@/Connexion';
+import { convertir, estBureau, etatSynchro, moi, preparer, session, telecharger } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import Projets from '@/Projets';
+import Utilisateurs from '@/Utilisateurs';
 
+/** Session : page de connexion tant que personne n'est connecté. */
 export default function App() {
+  const [utilisateur, setUtilisateur] = useState(undefined); // undefined : vérification en cours
+
+  useEffect(() => {
+    preparer(); // application de bureau : attendre le moteur Python dès l'ouverture
+    if (!session.jeton()) {
+      setUtilisateur(null);
+    } else {
+      moi()
+        .then(setUtilisateur)
+        .catch(() => setUtilisateur(null));
+    }
+    const deconnecte = () => setUtilisateur(null);
+    window.addEventListener('somachame:deconnexion', deconnecte);
+    return () => window.removeEventListener('somachame:deconnexion', deconnecte);
+  }, []);
+
+  if (utilisateur === undefined) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-muted-foreground">
+        <Loader2 className="size-5 animate-spin" />
+      </div>
+    );
+  }
+  if (!utilisateur) {
+    return (
+      <>
+        <Toaster position="top-right" />
+        <Connexion
+          onConnecte={(u, horsLigne) => {
+            if (horsLigne) toast.info('Connecté hors ligne', { description: 'Les projets seront synchronisés au retour d\'internet.' });
+            moi().then(setUtilisateur).catch(() => setUtilisateur({ ...u, base: null }));
+          }}
+        />
+      </>
+    );
+  }
+  return (
+    <Application
+      utilisateur={utilisateur}
+      onDeconnexion={() => {
+        session.fermer();
+        setUtilisateur(null);
+      }}
+    />
+  );
+}
+
+function Application({ utilisateur, onDeconnexion }) {
   const [fichier, setFichier] = useState(null);
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState('');
@@ -34,10 +89,6 @@ export default function App() {
   // Références saisies pour les profils absents de REF : { profil: référence }
   const [refsSaisies, setRefsSaisies] = useState({});
 
-  // Application de bureau : lancer l'attente du moteur Python dès l'ouverture.
-  useEffect(() => {
-    preparer();
-  }, []);
 
   async function lancer(refsManuelles = refsSaisies) {
     if (!fichier) return;
@@ -83,6 +134,7 @@ export default function App() {
             {[
               ['convertir', 'Convertir', Workflow],
               ['projets', 'Projets', FolderOpen],
+              ...(utilisateur.role === 'admin' ? [['utilisateurs', 'Utilisateurs', Users]] : []),
             ].map(([id, libelle, Icone]) => (
               <Button
                 key={id}
@@ -95,12 +147,22 @@ export default function App() {
               </Button>
             ))}
           </nav>
+          <Separator orientation="vertical" className="h-6" />
+          {utilisateur.base === 'poste' && <IndicateurSynchro />}
+          <span className="hidden text-sm sm:inline" title={utilisateur.identifiant}>
+            {utilisateur.nom}
+          </span>
+          <Button size="sm" variant="ghost" onClick={onDeconnexion} title="Se déconnecter" aria-label="Se déconnecter">
+            <LogOut />
+          </Button>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
         {vue === 'projets' ? (
           <Projets />
+        ) : vue === 'utilisateurs' ? (
+          <Utilisateurs moi={utilisateur} />
         ) : (
         <>
         <div className="space-y-1">
@@ -284,6 +346,41 @@ function Resultat({ r, refsSaisies, enCours, onAppliquer }) {
         />
       </div>
     </div>
+  );
+}
+
+/** Poste : état de la synchronisation avec le site (icône discrète dans l'en-tête). */
+function IndicateurSynchro() {
+  const [etat, setEtat] = useState(null);
+
+  useEffect(() => {
+    let actif = true;
+    const lire = () =>
+      etatSynchro()
+        .then((e) => actif && setEtat(e))
+        .catch(() => {});
+    lire();
+    const t = setInterval(lire, 20000);
+    return () => {
+      actif = false;
+      clearInterval(t);
+    };
+  }, []);
+
+  if (!etat) return null;
+  const enLigne = etat.en_ligne === true;
+  const texte = enLigne
+    ? etat.en_attente
+      ? `Synchronisation : ${etat.en_attente} projet(s) en cours d'envoi`
+      : 'Projets synchronisés avec le site'
+    : etat.erreur || 'Hors ligne : projets gardés sur ce poste';
+  const Icone = enLigne ? Cloud : CloudOff;
+  return (
+    <span className="flex items-center gap-1.5 text-xs text-muted-foreground" title={texte}>
+      <Icone className={cn('size-4', enLigne ? 'text-primary' : 'text-warning')} />
+      {etat.en_attente > 0 && <span>{etat.en_attente}</span>}
+      <span className="sr-only">{texte}</span>
+    </span>
   );
 }
 

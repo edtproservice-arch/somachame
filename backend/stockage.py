@@ -23,8 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import (
-    Column, LargeBinary, MetaData, String, Table, Text, create_engine, delete, insert, or_,
-    select, update,
+    Column, LargeBinary, MetaData, String, Table, Text, create_engine, delete, insert, inspect, or_,
+    select, text, update,
 )
 
 meta = MetaData()
@@ -42,6 +42,7 @@ projets = Table(
     Column("cree_le", String(32)),
     Column("modifie_le", String(32), index=True),
     Column("poste", String(120)),
+    Column("auteur", String(60)),     # identifiant de qui a converti l'OF
     Column("nom_fichier_of", Text),
     Column("of_xlsx", LargeBinary),
     Column("nom_produit", Text),
@@ -108,12 +109,30 @@ def url_depuis_environnement() -> str | None:
     return f"sqlite:///{(dossier / 'projets.db').as_posix()}"
 
 
+def role_serveur(url: str) -> bool:
+    """Base en ligne (fait autorité sur les comptes) : PostgreSQL, ou forcé
+    par SOMACHAME_ROLE=serveur (tests)."""
+    return not url.startswith("sqlite") or os.environ.get("SOMACHAME_ROLE") == "serveur"
+
+
 class Stockage:
-    def __init__(self, url: str):
+    def __init__(self, url: str, serveur: bool | None = None):
         self.url = url
-        self.en_ligne = not url.startswith("sqlite")
+        self.en_ligne = role_serveur(url) if serveur is None else serveur
         self.engine = create_engine(url, pool_pre_ping=True)
         meta.create_all(self.engine)
+        self._migrer()
+
+    def _migrer(self) -> None:
+        """Ajoute les colonnes apparues depuis la création de la base."""
+        insp = inspect(self.engine)
+        for table in meta.sorted_tables:
+            existantes = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name not in existantes:
+                    type_sql = col.type.compile(self.engine.dialect)
+                    with self.engine.begin() as c:
+                        c.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{col.name}" {type_sql}'))
 
     @property
     def type(self) -> str:
@@ -126,7 +145,7 @@ class Stockage:
         return "-".join(str(x).strip() or "00" for x in (code_affaire, num_of, revision or "00"))
 
     def enregistrer(self, r, nom_fichier_of: str, of_xlsx: bytes, refs_manuelles: dict,
-                    poste: str | None = None) -> str:
+                    poste: str | None = None, auteur: str | None = None) -> str:
         """Enregistre (ou remplace) le projet issu d'une conversion `traitement.Resultat`."""
         of, p = r.of, r.parametres
         cle = self.cle_de(p.code_projet, p.source, of.revision)
@@ -135,7 +154,7 @@ class Stockage:
             "cle": cle, "code_affaire": str(p.code_projet), "num_of": str(p.source),
             "revision": str(of.revision or ""), "client": of.client, "projet": of.projet,
             "designation": of.designation, "date_of": str(of.date or ""),
-            "modifie_le": quand, "poste": poste or socket.gethostname(),
+            "modifie_le": quand, "poste": poste or socket.gethostname(), "auteur": auteur,
             "nom_fichier_of": nom_fichier_of, "of_xlsx": of_xlsx,
             "nom_produit": f"CANVA DE PRODUIT {r.suffixe}.xlsx", "produit_xlsx": r.produit,
             "nom_nomenclature": f"CANVA NOMECLATURE {r.suffixe}.xlsx",

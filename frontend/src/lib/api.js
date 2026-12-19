@@ -58,10 +58,11 @@ export async function convertir({ fichier, codeProjet, source, categorie, refsMa
   const adresse = await base();
   let reponse;
   try {
-    reponse = await fetch(`${adresse}/api/convertir`, { method: 'POST', body: donnees });
+    reponse = await fetch(`${adresse}/api/convertir`, { method: 'POST', body: donnees, headers: entetes() });
   } catch {
     throw new Error('Le serveur Python est injoignable. Lancez-le puis réessayez.');
   }
+  if (reponse.status === 401) sessionExpiree();
   if (!reponse.ok) throw new Error(await erreurDe(reponse));
   return reponse.json();
 }
@@ -98,15 +99,24 @@ export async function telecharger(contenuBase64, nom) {
   return nom;
 }
 
-// ───────────────────────────── Projets enregistrés ─────────────────────────────
+// ───────────────────────────── Session ─────────────────────────────
 
-const CLE_STOCKEE = 'somachame-cle-acces';
+const JETON = 'somachame-jeton';
 
-/** Clé d'accès aux projets (site en ligne), gardée dans ce navigateur. */
-export const cleAcces = {
-  lire: () => localStorage.getItem(CLE_STOCKEE) ?? '',
-  ecrire: (v) => localStorage.setItem(CLE_STOCKEE, v.trim()),
+/** Jeton de session, gardé dans ce navigateur (ou cette application). */
+export const session = {
+  jeton: () => localStorage.getItem(JETON) ?? '',
+  ouvrir: (j) => localStorage.setItem(JETON, j),
+  fermer: () => localStorage.removeItem(JETON),
 };
+
+/** Prévient l'application qu'il faut se reconnecter (session expirée). */
+function sessionExpiree() {
+  session.fermer();
+  window.dispatchEvent(new Event('somachame:deconnexion'));
+}
+
+const entetes = () => (session.jeton() ? { Authorization: `Bearer ${session.jeton()}` } : {});
 
 async function appel(chemin, options = {}) {
   const adresse = await base();
@@ -114,20 +124,40 @@ async function appel(chemin, options = {}) {
   try {
     r = await fetch(`${adresse}${chemin}`, {
       ...options,
-      headers: { 'X-Cle': cleAcces.lire(), ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { ...entetes(), ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
     });
   } catch {
     throw Object.assign(new Error('Le serveur Python est injoignable.'), { status: 0 });
   }
+  if (r.status === 401 && !chemin.startsWith('/api/connexion')) sessionExpiree();
   if (!r.ok) throw Object.assign(new Error(await erreurDe(r)), { status: r.status });
   return r.json();
 }
+
+export const connexion = (identifiant, motDePasse) =>
+  appel('/api/connexion', {
+    method: 'POST',
+    body: JSON.stringify({ identifiant, mot_de_passe: motDePasse }),
+  });
+export const moi = () => appel('/api/moi');
+
+// ───────────────────────────── Projets enregistrés ─────────────────────────────
 
 export const listerProjets = (q = '') => appel(`/api/projets?q=${encodeURIComponent(q)}`);
 export const fichierProjet = (cle, quoi) =>
   appel(`/api/projets/${encodeURIComponent(cle)}/fichier/${quoi}`);
 export const supprimerProjet = (cle) =>
   appel(`/api/projets/${encodeURIComponent(cle)}`, { method: 'DELETE' });
+export const etatSynchro = () => appel('/api/synchro');
 export const synchroniser = () => appel('/api/synchro', { method: 'POST' });
-export const reglerSynchro = (serveur, cle) =>
-  appel('/api/synchro', { method: 'PUT', body: JSON.stringify({ serveur, cle }) });
+
+// ───────────────────────────── Utilisateurs (administrateurs) ─────────────────────────────
+
+export const listerUtilisateurs = () => appel('/api/utilisateurs');
+export const creerUtilisateur = (u) =>
+  appel('/api/utilisateurs', { method: 'POST', body: JSON.stringify(u) });
+export const modifierUtilisateur = (identifiant, champs) =>
+  appel(`/api/utilisateurs/${encodeURIComponent(identifiant)}`, {
+    method: 'PUT',
+    body: JSON.stringify(champs),
+  });

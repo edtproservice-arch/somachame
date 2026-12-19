@@ -1,9 +1,10 @@
-"""Enregistrement des projets et synchronisation poste ⇄ base en ligne.
+"""Projets, comptes et synchronisation poste ⇄ site en ligne.
 
-Un vrai serveur (sous-processus uvicorn) joue le site en ligne avec sa clé
-d'accès ; la base du poste se synchronise avec lui par HTTP.
+De vrais serveurs (sous-processus uvicorn) jouent le site en ligne
+(SOMACHAME_ROLE=serveur, SQLite) et un poste qui s'y connecte.
 """
 
+import json
 import os
 import socket
 import subprocess
@@ -18,11 +19,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import traitement  # noqa: E402
+from comptes import Comptes  # noqa: E402
 from stockage import Stockage  # noqa: E402
 from synchro import Synchro  # noqa: E402
 
 OF = Path("D:/SOMACHAME/Ordre de fabrication  OF;0198-Rev 00.xlsx")
 BACKEND = Path(__file__).resolve().parent.parent
+ADMIN_MDP = "motdepasse-admin"
 
 
 def _resultat():
@@ -31,26 +34,15 @@ def _resultat():
     return traitement.traiter(OF.read_bytes())
 
 
-def test_enregistrer_lister_remplacer(tmp_path):
-    s = Stockage(f"sqlite:///{(tmp_path / 'p.db').as_posix()}")
-    r = _resultat()
-    cle = s.enregistrer(r, "OF198.xlsx", OF.read_bytes(), {"ROND18": "ROND0018"}, poste="PC-1")
-    assert cle.startswith("2678-198-")
-    (p,) = s.lister()
-    assert p["client"] and p["en_attente"] and p["refs_manuelles"] == {"ROND18": "ROND0018"}
-    assert s.fichier(cle, "nomenclature")[1] == r.nomenclature
-    # Régénérer le même OF remplace le projet, sans doublon.
-    s.enregistrer(r, "OF198.xlsx", OF.read_bytes(), {}, poste="PC-1")
-    assert len(s.lister()) == 1 and s.lister("2678")[0]["refs_manuelles"] == {}
-    assert s.lister("introuvable") == []
-
-
-@pytest.fixture
-def site(tmp_path):
+def _port():
     with socket.socket() as so:
         so.bind(("127.0.0.1", 0))
-        port = so.getsockname()[1]
-    env = {**os.environ, "SOMACHAME_DATA": str(tmp_path / "site"), "SOMACHAME_CLE": "secret"}
+        return so.getsockname()[1]
+
+
+def _demarrer(dossier, **env_sup):
+    port = _port()
+    env = {**os.environ, "SOMACHAME_DATA": str(dossier), **env_sup}
     for v in ("DATABASE_URL", "POSTGRES_URL", "SOMACHAME_DB_URL"):
         env.pop(v, None)
     proc = subprocess.Popen(
@@ -58,15 +50,101 @@ def site(tmp_path):
         cwd=BACKEND, env=env,
     )
     url = f"http://127.0.0.1:{port}"
-    for _ in range(60):
+    for _ in range(80):
         try:
             urllib.request.urlopen(url + "/api/categories", timeout=1)
-            break
+            return proc, url
         except OSError:
             time.sleep(0.5)
+    proc.kill()
+    raise RuntimeError("serveur non démarré")
+
+
+def appel(url, methode="GET", corps=None, jeton=""):
+    req = urllib.request.Request(
+        url, method=methode, data=json.dumps(corps).encode() if corps is not None else None,
+        headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {jeton}"} if jeton else {})})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read())
+
+
+def connecter(url, ident, mdp):
+    return appel(url + "/api/connexion", "POST", {"identifiant": ident, "mot_de_passe": mdp})
+
+
+@pytest.fixture
+def site(tmp_path):
+    proc, url = _demarrer(tmp_path / "site", SOMACHAME_ROLE="serveur", SOMACHAME_ADMIN_MDP=ADMIN_MDP)
     yield url
     proc.terminate()
     proc.wait(10)
+
+
+def _jeton(site):
+    return connecter(site, "admin", ADMIN_MDP)["jeton"]
+
+
+# ───────────────────────────── Stockage ─────────────────────────────
+
+
+def test_enregistrer_lister_remplacer(tmp_path):
+    s = Stockage(f"sqlite:///{(tmp_path / 'p.db').as_posix()}")
+    r = _resultat()
+    cle = s.enregistrer(r, "OF198.xlsx", OF.read_bytes(), {"ROND18": "ROND0018"}, poste="PC-1", auteur="ali")
+    assert cle.startswith("2678-198-")
+    (p,) = s.lister()
+    assert p["client"] and p["en_attente"] and p["auteur"] == "ali"
+    assert p["refs_manuelles"] == {"ROND18": "ROND0018"}
+    assert s.fichier(cle, "nomenclature")[1] == r.nomenclature
+    # Régénérer le même OF remplace le projet, sans doublon.
+    s.enregistrer(r, "OF198.xlsx", OF.read_bytes(), {}, poste="PC-1")
+    assert len(s.lister()) == 1 and s.lister("2678")[0]["refs_manuelles"] == {}
+    assert s.lister("introuvable") == []
+
+
+def test_comptes(tmp_path):
+    c = Comptes(Stockage(f"sqlite:///{(tmp_path / 'c.db').as_posix()}", serveur=True))
+    c.creer("Admin", "Administrateur", "motdepasse1", "admin")
+    c.creer("ali", "Ali", "motdepasse2")
+    assert c.authentifier("ADMIN", "motdepasse1") and not c.authentifier("admin", "faux")
+    with pytest.raises(ValueError):
+        c.creer("ali", "Doublon", "motdepasse3")
+    with pytest.raises(ValueError):
+        c.creer("court", "Court", "1234")
+    with pytest.raises(ValueError):  # dernier administrateur actif
+        c.modifier("admin", actif=False)
+    c.modifier("ali", actif=False)
+    assert not c.authentifier("ali", "motdepasse2")
+
+
+# ──────────────────────────── Site en ligne ────────────────────────────
+
+
+def test_site_exige_connexion(site):
+    for chemin in ("/api/projets", "/api/utilisateurs", "/api/moi"):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            appel(site + chemin)
+        assert e.value.code == 401
+    with pytest.raises(urllib.error.HTTPError) as e:
+        connecter(site, "admin", "mauvais")
+    assert e.value.code == 401
+
+    jeton = _jeton(site)
+    assert appel(site + "/api/moi", jeton=jeton)["role"] == "admin"
+    appel(site + "/api/utilisateurs", "POST",
+          {"identifiant": "ali", "nom": "Ali", "mot_de_passe": "motdepasse2"}, jeton)
+    j_ali = connecter(site, "ali", "motdepasse2")["jeton"]
+    with pytest.raises(urllib.error.HTTPError) as e:  # pas administrateur
+        appel(site + "/api/utilisateurs", jeton=j_ali)
+    assert e.value.code == 403
+    # Désactivé : sa session tombe immédiatement.
+    appel(site + "/api/utilisateurs/ali", "PUT", {"actif": False}, jeton)
+    with pytest.raises(urllib.error.HTTPError) as e:
+        appel(site + "/api/projets", jeton=j_ali)
+    assert e.value.code == 401
+
+
+# ─────────────────────────── Synchronisation ───────────────────────────
 
 
 def test_synchronisation_aller_retour(tmp_path, site):
@@ -75,53 +153,48 @@ def test_synchronisation_aller_retour(tmp_path, site):
     cle = poste_a.enregistrer(r, "OF198.xlsx", OF.read_bytes(), {}, poste="PC-A")
 
     # Sans internet (adresse injoignable) : le projet reste en attente.
-    sy = Synchro(poste_a)
-    sy.configurer("http://127.0.0.1:9", "secret")
-    etat = sy.passage()
+    hors_ligne = Synchro(poste_a, "http://127.0.0.1:9")
+    hors_ligne.definir_jeton("x")
+    etat = hors_ligne.passage()
     assert etat["en_ligne"] is False and etat["en_attente"] == 1
 
-    # Mauvaise clé : refusé, rien n'est envoyé.
-    sy.configurer(site, "mauvaise")
-    assert sy.passage()["en_attente"] == 1
+    # Session refusée : rien n'est envoyé.
+    sy = Synchro(poste_a, site)
+    sy.definir_jeton("jeton-invalide")
+    assert "reconnectez" in sy.passage()["erreur"] and poste_a.a_envoyer() == [cle]
 
-    # Connexion rétablie : le projet part en ligne.
-    sy.configurer(site, "secret")
+    # Connecté : le projet part en ligne, et reste sur le poste.
+    sy.definir_jeton(_jeton(site))
     etat = sy.passage()
     assert etat["en_ligne"] and etat["en_attente"] == 0 and etat["envoyes"] == 1
+    assert poste_a.lister()
 
     # Un autre poste le récupère, fichiers compris.
     poste_b = Stockage(f"sqlite:///{(tmp_path / 'b.db').as_posix()}")
-    sy_b = Synchro(poste_b)
-    sy_b.configurer(site, "secret")
+    sy_b = Synchro(poste_b, site)
+    sy_b.definir_jeton(_jeton(site))
     assert sy_b.passage()["recus"] == 1
     assert poste_b.fichier(cle, "produit")[1] == r.produit
     assert poste_b.lister()[0]["en_attente"] is False
-
-    # La liste en ligne exige la clé.
-    req = urllib.request.Request(site + "/api/projets")
-    with pytest.raises(urllib.error.HTTPError) as e:
-        urllib.request.urlopen(req)
-    assert e.value.code == 401
 
 
 def test_suppression_propagee(tmp_path, site):
     r = _resultat()
     a = Stockage(f"sqlite:///{(tmp_path / 'a.db').as_posix()}")
     b = Stockage(f"sqlite:///{(tmp_path / 'b.db').as_posix()}")
-    sa, sb = Synchro(a), Synchro(b)
-    sa.configurer(site, "secret")
-    sb.configurer(site, "secret")
+    sa, sb = Synchro(a, site), Synchro(b, site)
+    sa.definir_jeton(_jeton(site))
+    sb.definir_jeton(_jeton(site))
     cle = a.enregistrer(r, "OF198.xlsx", OF.read_bytes(), {}, poste="PC-A")
     sa.passage()
     sb.passage()
-    assert a.lister() and b.lister()  # l'envoi ne doit pas effacer le projet du poste
+    assert a.lister() and b.lister()
 
     # Supprimé sur A hors ligne, puis reporté en ligne au retour de la connexion.
-    sa.configurer("http://127.0.0.1:9", "")
+    hors_ligne = Synchro(a, "http://127.0.0.1:9")
     a.supprimer(cle)
-    sa.passage()
+    hors_ligne.passage()
     assert a.suppressions() == [cle]
-    sa.configurer(site, "")  # clé vide : l'ancienne est gardée
     assert sa.passage()["en_ligne"] and a.suppressions() == [] and not a.lister()
 
     # B le retire à son tour ; il ne revient pas sur A.
@@ -129,3 +202,47 @@ def test_suppression_propagee(tmp_path, site):
     assert not b.lister()
     sa.passage()
     assert not a.lister()
+
+
+# ───────────────────────── Poste : connexion ─────────────────────────
+
+
+def test_poste_connexion_en_ligne_puis_hors_ligne(tmp_path):
+    site_proc, site_url = _demarrer(tmp_path / "site", SOMACHAME_ROLE="serveur", SOMACHAME_ADMIN_MDP=ADMIN_MDP)
+    poste_proc, poste = _demarrer(tmp_path / "poste", SOMACHAME_SERVEUR=site_url)
+    try:
+        # 1re connexion : vérifiée par le site.
+        r = connecter(poste, "admin", ADMIN_MDP)
+        assert r["hors_ligne"] is False and r["utilisateur"]["role"] == "admin"
+        # Le poste relaie la gestion des comptes vers le site.
+        appel(poste + "/api/utilisateurs", "POST",
+              {"identifiant": "ali", "nom": "Ali", "mot_de_passe": "motdepasse2"}, r["jeton"])
+        assert [u["identifiant"] for u in appel(site_url + "/api/utilisateurs", jeton=_jeton(site_url))] == [
+            "admin", "ali"]
+        # Conversion enregistrée sur le poste au nom de l'utilisateur.
+        if OF.exists():
+            limite = "----somachame"
+            corps = (f"--{limite}\r\nContent-Disposition: form-data; name=\"fichier\"; filename=\"of.xlsx\"\r\n"
+                     f"Content-Type: application/octet-stream\r\n\r\n").encode() + OF.read_bytes() + \
+                    f"\r\n--{limite}--\r\n".encode()
+            req = urllib.request.Request(poste + "/api/convertir", data=corps, method="POST", headers={
+                "Content-Type": f"multipart/form-data; boundary={limite}", "Authorization": f"Bearer {r['jeton']}"})
+            with urllib.request.urlopen(req, timeout=60) as rep:
+                assert json.loads(rep.read())["projet"]["enregistre"]
+            assert appel(poste + "/api/projets", jeton=r["jeton"])["projets"][0]["auteur"] == "admin"
+    finally:
+        site_proc.terminate()
+        site_proc.wait(10)
+    try:
+        # Site injoignable : le compte déjà utilisé se reconnecte hors ligne…
+        r = connecter(poste, "admin", ADMIN_MDP)
+        assert r["hors_ligne"] is True
+        assert appel(poste + "/api/moi", jeton=r["jeton"])["identifiant"] == "admin"
+        # …mais pas avec un mauvais mot de passe, ni un compte jamais vu ici.
+        for ident, mdp in (("admin", "mauvais"), ("ali", "motdepasse2")):
+            with pytest.raises(urllib.error.HTTPError) as e:
+                connecter(poste, ident, mdp)
+            assert e.value.code == 401
+    finally:
+        poste_proc.terminate()
+        poste_proc.wait(10)

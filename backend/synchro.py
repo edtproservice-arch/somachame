@@ -11,50 +11,46 @@ attente » et partent au prochain passage. À chaque passage :
   5. retire du poste les projets déjà synchronisés que le site n'a plus
      (supprimés depuis un autre poste ou le site).
 
-Le site est appelé par son API (jamais la base directement) avec la clé
-d'accès `SOMACHAME_CLE`, saisie dans les réglages : aucun mot de passe de
-base n'est embarqué dans l'application.
+Le site (SERVEUR, ou SOMACHAME_SERVEUR) est appelé par son API, jamais la
+base directement, avec la session en ligne de la dernière personne connectée
+sur le poste : aucun mot de passe de base n'est embarqué dans l'application.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import urllib.error
 import urllib.request
 
+SERVEUR = os.environ.get("SOMACHAME_SERVEUR", "https://somachame.vercel.app").rstrip("/")
 INTERVALLE = 60  # secondes
 DELAI = 20       # secondes par requête
 
 
 class Synchro:
-    def __init__(self, stockage):
+    def __init__(self, stockage, serveur: str = SERVEUR):
         self.s = stockage
+        self.serveur = serveur.rstrip("/")
         self._reveil = threading.Event()
         self._verrou = threading.Lock()
         self.etat = {"en_ligne": None, "dernier_passage": None, "erreur": "", "envoyes": 0, "recus": 0}
 
-    # Réglages (gardés dans la base du poste)
+    # Session en ligne (jeton du site, gardé dans la base du poste)
     @property
-    def serveur(self) -> str:
-        return self.s.reglage("serveur").rstrip("/")
+    def jeton(self) -> str:
+        return self.s.reglage("jeton_en_ligne")
 
-    @property
-    def cle(self) -> str:
-        return self.s.reglage("cle_acces")
-
-    def configurer(self, serveur: str, cle: str) -> None:
-        self.s.regler("serveur", serveur.strip().rstrip("/"))
-        if cle.strip():  # vide : la clé déjà enregistrée est gardée
-            self.s.regler("cle_acces", cle.strip())
+    def definir_jeton(self, jeton: str) -> None:
+        self.s.regler("jeton_en_ligne", jeton)
         self.reveiller()
 
     def resume(self) -> dict:
         return {
             "active": bool(self.serveur),
             "serveur": self.serveur,
-            "cle_definie": bool(self.cle),
             "en_attente": len(self.s.a_envoyer()),
             **self.etat,
         }
@@ -77,7 +73,8 @@ class Synchro:
         donnees = json.dumps(corps).encode() if corps is not None else None
         req = urllib.request.Request(
             self.serveur + chemin, data=donnees, method=methode,
-            headers={"X-Cle": self.cle, "Content-Type": "application/json", "User-Agent": "somachame-poste"},
+            headers={"Authorization": f"Bearer {self.jeton}", "Content-Type": "application/json",
+                     "User-Agent": "somachame-poste"},
         )
         with urllib.request.urlopen(req, timeout=DELAI) as r:
             return json.loads(r.read() or b"null")
@@ -86,6 +83,9 @@ class Synchro:
         """Un aller-retour complet. Renvoie l'état ; ne lève jamais."""
         if not self.serveur:
             self.etat.update(en_ligne=None, erreur="")
+            return self.resume()
+        if not self.jeton:
+            self.etat.update(en_ligne=None, erreur="Connectez-vous une fois avec internet pour synchroniser.")
             return self.resume()
         with self._verrou:
             envoyes = recus = 0
@@ -119,6 +119,8 @@ class Synchro:
                     detail = json.loads(e.read()).get("detail", "")
                 except Exception:  # noqa: BLE001
                     pass
+                if e.code == 401:
+                    detail = "Session en ligne expirée : reconnectez-vous pour synchroniser."
                 self.etat.update(en_ligne=e.code not in (502, 503, 504),
                                  erreur=detail or f"Le site a répondu {e.code}.")
             except (urllib.error.URLError, TimeoutError, OSError):

@@ -1,17 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  CloudOff,
-  Cloud,
-  Database,
-  FileSpreadsheet,
-  KeyRound,
-  Loader2,
-  RefreshCw,
-  Search,
-  Settings2,
-  Trash2,
-} from 'lucide-react';
+import { AlertTriangle, FileSpreadsheet, Loader2, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -19,18 +7,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import {
-  cleAcces,
-  estBureau,
-  fichierProjet,
-  listerProjets,
-  reglerSynchro,
-  supprimerProjet,
-  synchroniser,
-  telecharger,
-} from '@/lib/api';
+import { estBureau, fichierProjet, listerProjets, supprimerProjet, telecharger } from '@/lib/api';
 
 const dateFr = (iso) =>
   iso
@@ -91,9 +69,7 @@ export default function Projets() {
         </div>
       </div>
 
-      {erreur?.status === 401 ? (
-        <CleAcces onValide={() => charger(recherche)} message={cleAcces.lire() ? erreur.message : null} />
-      ) : erreur ? (
+      {erreur ? (
         <Alert variant="destructive">
           <AlertTriangle className="size-4" />
           <AlertTitle>Projets indisponibles</AlertTitle>
@@ -101,8 +77,6 @@ export default function Projets() {
         </Alert>
       ) : (
         <>
-          {donnees && <EtatBase donnees={donnees} onChange={() => charger(recherche)} />}
-
           {charge && !donnees ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" /> Chargement…
@@ -128,154 +102,6 @@ export default function Projets() {
         </>
       )}
     </div>
-  );
-}
-
-/** Saisie de la clé d'accès aux projets (site en ligne). */
-function CleAcces({ onValide, message }) {
-  const [valeur, setValeur] = useState('');
-  return (
-    <Card className="max-w-md">
-      <CardHeader>
-        <div className="flex items-center gap-2">
-          <KeyRound className="size-4 text-primary" />
-          <CardTitle className="text-base">Clé d'accès</CardTitle>
-        </div>
-        <CardDescription>
-          Les projets sont protégés. Saisissez la clé d'accès SOMACHAME ; elle sera retenue dans ce navigateur.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            cleAcces.ecrire(valeur);
-            onValide();
-          }}
-        >
-          <Input type="password" value={valeur} onChange={(e) => setValeur(e.target.value)} autoFocus />
-          <Button type="submit" disabled={!valeur.trim()}>Valider</Button>
-        </form>
-        {message && <p className="mt-2 text-sm text-destructive">{message}</p>}
-      </CardContent>
-    </Card>
-  );
-}
-
-/** Où sont enregistrés les projets, et état de la synchronisation (poste). */
-function EtatBase({ donnees, onChange }) {
-  const sy = donnees.synchro;
-  const [reglages, setReglages] = useState(false);
-  const [enCours, setEnCours] = useState(false);
-
-  async function lancer() {
-    setEnCours(true);
-    try {
-      const e = await synchroniser();
-      if (e.erreur) toast.error('Synchronisation', { description: e.erreur });
-      else toast.success('Synchronisé', { description: `${e.en_attente} projet(s) en attente` });
-      onChange();
-    } catch (e) {
-      toast.error('Synchronisation', { description: e.message });
-    } finally {
-      setEnCours(false);
-    }
-  }
-
-  if (donnees.base === 'en_ligne') {
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Cloud className="size-4 text-primary" /> Base en ligne, partagée par tous les postes.
-      </div>
-    );
-  }
-
-  const etat = !sy?.active
-    ? { icone: Database, texte: 'Projets enregistrés sur ce poste. Synchronisation non configurée.', couleur: 'text-muted-foreground' }
-    : sy.en_ligne
-      ? { icone: Cloud, texte: `Synchronisé avec ${sy.serveur}`, couleur: 'text-primary' }
-      : { icone: CloudOff, texte: sy.erreur || 'Hors ligne : projets gardés sur ce poste.', couleur: 'text-warning' };
-  const Icone = etat.icone;
-
-  return (
-    <Card>
-      <CardContent className="space-y-4 pt-6">
-        <div className="flex flex-wrap items-center gap-3">
-          <Icone className={`size-4 shrink-0 ${etat.couleur}`} />
-          <p className="min-w-48 flex-1 text-sm">{etat.texte}</p>
-          {sy?.active && sy.en_attente > 0 && <Badge variant="secondary">{sy.en_attente} en attente</Badge>}
-          {sy?.active && (
-            <Button size="sm" variant="secondary" onClick={lancer} disabled={enCours}>
-              {enCours ? <Loader2 className="animate-spin" /> : <RefreshCw />} Synchroniser
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" onClick={() => setReglages((v) => !v)}>
-            <Settings2 /> Réglages
-          </Button>
-        </div>
-        {reglages && (
-          <ReglagesSynchro
-            sy={sy}
-            onFini={() => {
-              setReglages(false);
-              onChange();
-            }}
-          />
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function ReglagesSynchro({ sy, onFini }) {
-  const [serveur, setServeur] = useState(sy?.serveur ?? '');
-  const [cle, setCle] = useState('');
-  const [enCours, setEnCours] = useState(false);
-
-  async function enregistrer(e) {
-    e.preventDefault();
-    setEnCours(true);
-    try {
-      const etat = await reglerSynchro(serveur, cle);
-      if (etat.erreur) toast.error('Réglages enregistrés', { description: etat.erreur });
-      else toast.success('Synchronisation activée');
-      onFini();
-    } catch (err) {
-      toast.error('Réglages', { description: err.message });
-    } finally {
-      setEnCours(false);
-    }
-  }
-
-  return (
-    <form onSubmit={enregistrer} className="grid gap-3 border-t pt-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-      <div className="space-y-1.5">
-        <Label htmlFor="serveur">Adresse du site en ligne</Label>
-        <Input
-          id="serveur"
-          value={serveur}
-          onChange={(e) => setServeur(e.target.value)}
-          placeholder="https://somachame.vercel.app"
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="cle">Clé d'accès</Label>
-        <Input
-          id="cle"
-          type="password"
-          value={cle}
-          onChange={(e) => setCle(e.target.value)}
-          placeholder={sy?.cle_definie ? '•••••• (inchangée si vide)' : 'SOMACHAME_CLE'}
-        />
-      </div>
-      <Button type="submit" disabled={enCours}>
-        {enCours && <Loader2 className="animate-spin" />} Enregistrer
-      </Button>
-      <p className="text-xs text-muted-foreground sm:col-span-3">
-        Laissez l'adresse vide pour travailler uniquement sur ce poste.
-      </p>
-    </form>
   );
 }
 
@@ -358,7 +184,9 @@ function LigneProjet({ p, base, synchroActive, onChange }) {
       </TableCell>
       <TableCell className="whitespace-nowrap text-muted-foreground">
         {dateFr(p.modifie_le)}
-        {p.poste && <span className="block text-xs">{p.poste}</span>}
+        {(p.auteur || p.poste) && (
+          <span className="block text-xs">{[p.auteur, p.poste].filter(Boolean).join(' · ')}</span>
+        )}
       </TableCell>
       {base === 'poste' && synchroActive && (
         <TableCell>

@@ -1,5 +1,7 @@
 """API du convertisseur OF → canevas Odoo.
 
+    POST /api/connexion                   {identifiant, mot_de_passe} → jeton
+    GET  /api/moi                         compte connecté
     POST /api/convertir   (multipart : fichier)
          → résumé de l'OF + les deux classeurs produits, encodés en base64 ;
            le projet est enregistré (voir stockage.py)
@@ -7,18 +9,21 @@
     GET  /api/projets                     liste (recherche : ?q=)
     GET  /api/projets/{cle}/fichier/{of|produit|nomenclature}
     DELETE /api/projets/{cle}
-    GET|PUT|POST /api/synchro             état, réglages, passage immédiat (poste)
+    GET|POST|PUT /api/utilisateurs        comptes (administrateurs)
+    GET|POST /api/synchro                 état, passage immédiat (poste)
     GET  /api/projets/versions, GET /api/projets/{cle}/exporter,
     POST /api/projets/importer            échanges de synchronisation
 
-Accès aux projets : si SOMACHAME_CLE est défini (obligatoire en ligne), chaque
-appel doit porter l'en-tête « X-Cle ». Sur le poste (SQLite), pas de clé : le
-moteur n'écoute que 127.0.0.1.
+Deux rôles pour le même code :
 
-⚠️ SANS ÉTAT. Sur Vercel, chaque requête peut tomber sur une instance
-différente : un résultat gardé en mémoire entre « Générer » et « Télécharger »
-serait perdu. Les deux fichiers voyagent donc dans la réponse même, et le
-navigateur les enregistre sans rappeler le serveur.
+* SERVEUR (site en ligne, PostgreSQL) : fait autorité sur les comptes. Le
+  premier administrateur « admin » est créé avec SOMACHAME_ADMIN_MDP.
+* POSTE (application de bureau, SQLite) : la connexion est vérifiée par le
+  site, puis mémorisée pour se reconnecter hors ligne ; la session en ligne
+  sert à synchroniser. Les comptes se gèrent via le site.
+
+Toutes les routes, sauf /api/connexion et /api/categories, exigent l'en-tête
+« Authorization: Bearer <jeton> ».
 
 En local, le build du frontend (../frontend/dist) est servi à la racine. Sur
 Vercel, c'est le CDN qui le sert (voir vercel.json).
@@ -27,10 +32,11 @@ Vercel, c'est le CDN qui le sert (voir vercel.json).
 from __future__ import annotations
 
 import base64
-import hmac
 import json
 import os
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -38,6 +44,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from comptes import Comptes, creer_jeton, lire_jeton
 from stockage import FICHIERS, Stockage, url_depuis_environnement
 from synchro import Synchro
 from traitement import CATEGORIES, ErreurOF, charger_referentiel, traiter
@@ -55,14 +62,26 @@ app.add_middleware(
 )
 REFERENTIEL = charger_referentiel()  # lu une fois par instance : ~940 lignes
 
-# Base des projets : en ligne (PostgreSQL) ou sur le poste (SQLite).
+# Base des projets et des comptes : en ligne (PostgreSQL) ou sur le poste (SQLite).
 _url = url_depuis_environnement()
 STOCKAGE: Stockage | None = Stockage(_url) if _url else None
+COMPTES: Comptes | None = Comptes(STOCKAGE) if STOCKAGE else None
+SERVEUR = bool(STOCKAGE and STOCKAGE.en_ligne)
+SECRET = COMPTES.secret(os.environ.get("SOMACHAME_SECRET", "")) if COMPTES else ""
 SYNCHRO: Synchro | None = None
-if STOCKAGE and not STOCKAGE.en_ligne:
+if STOCKAGE and not SERVEUR:
     SYNCHRO = Synchro(STOCKAGE)
     SYNCHRO.demarrer()
-CLE_ACCES = os.environ.get("SOMACHAME_CLE", "").strip()
+
+# Premier administrateur du site.
+if SERVEUR and COMPTES.nombre() == 0 and os.environ.get("SOMACHAME_ADMIN_MDP"):
+    try:
+        COMPTES.creer("admin", "Administrateur", os.environ["SOMACHAME_ADMIN_MDP"], "admin")
+    except Exception:  # noqa: BLE001 — déjà créé par une instance voisine
+        pass
+
+
+# ───────────────────────────── Accès ─────────────────────────────
 
 
 def stockage() -> Stockage:
@@ -71,19 +90,93 @@ def stockage() -> Stockage:
     return STOCKAGE
 
 
-def acces(x_cle: str = Header("")) -> Stockage:
-    """Contrôle d'accès aux projets (clé partagée SOMACHAME_CLE)."""
-    s = stockage()
-    if s.en_ligne and not CLE_ACCES:
-        raise HTTPException(503, "Accès aux projets fermé : définissez SOMACHAME_CLE sur le serveur.")
-    if CLE_ACCES and not hmac.compare_digest(x_cle.encode(), CLE_ACCES.encode()):
-        raise HTTPException(401, "Clé d'accès aux projets manquante ou incorrecte.")
-    return s
+def utilisateur(authorization: str = Header("")) -> dict:
+    """Compte connecté (jeton valide, compte toujours actif)."""
+    stockage()
+    ident = lire_jeton(SECRET, authorization.removeprefix("Bearer ").strip())
+    u = COMPTES.trouver(ident) if ident else None
+    if not u or not u["actif"]:
+        raise HTTPException(401, "Session expirée : reconnectez-vous.")
+    return Comptes.public(u)
+
+
+def administrateur(u: dict = Depends(utilisateur)) -> dict:
+    if u["role"] != "admin":
+        raise HTTPException(403, "Réservé aux administrateurs.")
+    return u
+
+
+def _vers_site(methode: str, chemin: str, corps=None, jeton: str = ""):
+    """Poste : appel au site en ligne. Lève HTTPError / URLError."""
+    req = urllib.request.Request(
+        SYNCHRO.serveur + chemin, method=methode,
+        data=json.dumps(corps).encode() if corps is not None else None,
+        headers={"Content-Type": "application/json", "User-Agent": "somachame-poste",
+                 **({"Authorization": f"Bearer {jeton}"} if jeton else {})},
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read() or b"null")
+
+
+def _erreur_site(e: urllib.error.HTTPError) -> HTTPException:
+    try:
+        detail = json.loads(e.read()).get("detail", "")
+    except Exception:  # noqa: BLE001
+        detail = ""
+    return HTTPException(e.code, detail or f"Le site a répondu {e.code}.")
+
+
+# ─────────────────────────── Connexion ───────────────────────────
+
+
+@app.post("/api/connexion")
+def connexion(donnees: dict = Body(...)):
+    ident = str(donnees.get("identifiant", "")).strip().lower()
+    mdp = str(donnees.get("mot_de_passe", ""))
+    if not ident or not mdp:
+        raise HTTPException(400, "Saisissez votre identifiant et votre mot de passe.")
+    stockage()
+    hors_ligne = False
+
+    if SERVEUR:
+        u = COMPTES.authentifier(ident, mdp)
+        if not u:
+            raise HTTPException(401, "Identifiant ou mot de passe incorrect.")
+    else:
+        # Poste : le site vérifie ; sans internet, le compte mémorisé.
+        try:
+            r = _vers_site("POST", "/api/connexion", {"identifiant": ident, "mot_de_passe": mdp})
+            COMPTES.memoriser(r["utilisateur"], mdp)
+            SYNCHRO.definir_jeton(r["jeton"])
+            u = COMPTES.trouver(ident)
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                COMPTES.oublier(ident)
+                raise HTTPException(401, "Identifiant ou mot de passe incorrect.") from None
+            raise _erreur_site(e) from None
+        except (urllib.error.URLError, TimeoutError, OSError):
+            u = COMPTES.authentifier(ident, mdp)
+            if not u:
+                raise HTTPException(
+                    401, "Pas de connexion au site : seul un compte déjà utilisé sur ce poste peut "
+                         "se connecter hors ligne.") from None
+            hors_ligne = True
+
+    return {"jeton": creer_jeton(SECRET, u["identifiant"]), "utilisateur": Comptes.public(u),
+            "hors_ligne": hors_ligne}
+
+
+@app.get("/api/moi")
+def moi(u: dict = Depends(utilisateur)):
+    return {**u, "base": STOCKAGE.type}
 
 
 @app.get("/api/categories")
 def categories():
     return CATEGORIES
+
+
+# ─────────────────────────── Conversion ───────────────────────────
 
 
 @app.post("/api/convertir")
@@ -93,6 +186,7 @@ async def convertir(
     source: str = Form(""),
     categorie: str = Form(""),
     refs_manuelles: str = Form(""),  # JSON {profil: référence} saisi pour les profils absents de REF
+    u: dict = Depends(utilisateur),
 ):
     if not (fichier.filename or "").lower().endswith((".xlsx", ".xlsm")):
         raise HTTPException(400, "Déposez un classeur Excel .xlsx (l'Ordre de Fabrication).")
@@ -115,16 +209,15 @@ async def convertir(
         raise HTTPException(422, str(e)) from e
     duree = time.perf_counter() - debut
 
-    projet = {"enregistre": False, "base": STOCKAGE.type if STOCKAGE else None}
-    if STOCKAGE:
-        try:
-            projet["cle"] = STOCKAGE.enregistrer(r, fichier.filename or "OF.xlsx", contenu, manuelles,
-                                                 poste="site" if STOCKAGE.en_ligne else None)
-            projet["enregistre"] = True
-            if SYNCHRO:
-                SYNCHRO.reveiller()
-        except Exception as e:  # noqa: BLE001 — la conversion reste utilisable
-            projet["erreur"] = f"Projet non enregistré : {e}"
+    projet = {"enregistre": False, "base": STOCKAGE.type}
+    try:
+        projet["cle"] = STOCKAGE.enregistrer(r, fichier.filename or "OF.xlsx", contenu, manuelles,
+                                             poste="site" if SERVEUR else None, auteur=u["identifiant"])
+        projet["enregistre"] = True
+        if SYNCHRO:
+            SYNCHRO.reveiller()
+    except Exception as e:  # noqa: BLE001 — la conversion reste utilisable
+        projet["erreur"] = f"Projet non enregistré : {e}"
 
     of = r.of
     return {
@@ -158,50 +251,94 @@ async def convertir(
 
 
 @app.get("/api/projets")
-def lister_projets(q: str = "", s: Stockage = Depends(acces)):
+def lister_projets(q: str = "", _: dict = Depends(utilisateur)):
     return {
-        "base": s.type,
+        "base": STOCKAGE.type,
         "synchro": SYNCHRO.resume() if SYNCHRO else None,
-        "projets": s.lister(q),
+        "projets": STOCKAGE.lister(q),
     }
 
 
 @app.get("/api/projets/versions")
-def versions(s: Stockage = Depends(acces)):
-    return s.versions()
+def versions(_: dict = Depends(utilisateur)):
+    return STOCKAGE.versions()
 
 
 @app.post("/api/projets/importer")
-def importer(projet: dict = Body(...), s: Stockage = Depends(acces)):
+def importer(projet: dict = Body(...), _: dict = Depends(utilisateur)):
     try:
-        return {"applique": s.importer(projet)}
+        return {"applique": STOCKAGE.importer(projet)}
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(400, f"Projet illisible : {e}") from e
 
 
 @app.get("/api/projets/{cle}/exporter")
-def exporter(cle: str, s: Stockage = Depends(acces)):
-    d = s.exporter(cle)
+def exporter(cle: str, _: dict = Depends(utilisateur)):
+    d = STOCKAGE.exporter(cle)
     if d is None:
         raise HTTPException(404, "Projet introuvable.")
     return d
 
 
 @app.get("/api/projets/{cle}/fichier/{quoi}")
-def fichier_projet(cle: str, quoi: str, s: Stockage = Depends(acces)):
+def fichier_projet(cle: str, quoi: str, _: dict = Depends(utilisateur)):
     if quoi not in FICHIERS:
         raise HTTPException(404, "Fichier inconnu.")
-    f = s.fichier(cle, quoi)
+    f = STOCKAGE.fichier(cle, quoi)
     if f is None:
         raise HTTPException(404, "Projet introuvable.")
     return {"nom": f[0], "contenu": base64.b64encode(f[1]).decode("ascii")}
 
 
 @app.delete("/api/projets/{cle}")
-def supprimer_projet(cle: str, s: Stockage = Depends(acces)):
-    if not s.supprimer(cle):
+def supprimer_projet(cle: str, _: dict = Depends(utilisateur)):
+    if not STOCKAGE.supprimer(cle):
         raise HTTPException(404, "Projet introuvable.")
+    if SYNCHRO:
+        SYNCHRO.reveiller()
     return {"supprime": True}
+
+
+# ──────────────────────────── Utilisateurs ────────────────────────────
+# Gérés sur le site ; le poste relaie vers le site avec sa session en ligne.
+
+
+def _relayer(methode: str, chemin: str, corps=None):
+    try:
+        return _vers_site(methode, chemin, corps, SYNCHRO.jeton)
+    except urllib.error.HTTPError as e:
+        raise _erreur_site(e) from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise HTTPException(503, "Gestion des utilisateurs indisponible hors ligne.") from None
+
+
+@app.get("/api/utilisateurs")
+def lister_utilisateurs(_: dict = Depends(administrateur)):
+    return COMPTES.lister() if SERVEUR else _relayer("GET", "/api/utilisateurs")
+
+
+@app.post("/api/utilisateurs")
+def creer_utilisateur(d: dict = Body(...), _: dict = Depends(administrateur)):
+    if not SERVEUR:
+        return _relayer("POST", "/api/utilisateurs", d)
+    try:
+        return COMPTES.creer(str(d.get("identifiant", "")), str(d.get("nom", "")),
+                             str(d.get("mot_de_passe", "")), str(d.get("role", "utilisateur")))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.put("/api/utilisateurs/{identifiant}")
+def modifier_utilisateur(identifiant: str, d: dict = Body(...), _: dict = Depends(administrateur)):
+    if not SERVEUR:
+        return _relayer("PUT", f"/api/utilisateurs/{urllib.request.quote(identifiant)}", d)
+    try:
+        return COMPTES.modifier(identifiant, nom=d.get("nom"), role=d.get("role"), actif=d.get("actif"),
+                                mot_de_passe=d.get("mot_de_passe"))
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 # ──────────────────────── Synchronisation (poste) ────────────────────────
@@ -214,19 +351,12 @@ def _synchro() -> Synchro:
 
 
 @app.get("/api/synchro")
-def etat_synchro():
+def etat_synchro(_: dict = Depends(utilisateur)):
     return _synchro().resume()
 
 
-@app.put("/api/synchro")
-def regler_synchro(reglages: dict = Body(...)):
-    sy = _synchro()
-    sy.configurer(str(reglages.get("serveur", "")), str(reglages.get("cle", "")))
-    return sy.passage()
-
-
 @app.post("/api/synchro")
-def synchroniser():
+def synchroniser(_: dict = Depends(utilisateur)):
     return _synchro().passage()
 
 

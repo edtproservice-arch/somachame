@@ -29,20 +29,32 @@ puis ouvrir http://localhost:8000 (FastAPI sert l'interface construite).
 
 Développement de l'interface : lancer le backend, puis `cd frontend; npm run dev` → http://localhost:5180.
 
-## Projets enregistrés (base de données)
+## Comptes et projets enregistrés
+
+**Connexion obligatoire** : identifiant + mot de passe. Les comptes sont gérés
+par les administrateurs dans la page **Utilisateurs** (créer, changer le rôle,
+réinitialiser le mot de passe, désactiver ; un compte désactivé perd l'accès
+immédiatement).
 
 Chaque conversion est enregistrée comme projet (clé « code affaire-N° OF-révision »)
-avec l'OF déposé, les deux canevas et les références saisies. Page **Projets** :
-liste par affaire, recherche, re-téléchargement, suppression.
+avec l'OF déposé, les deux canevas, les références saisies et qui l'a converti.
+Page **Projets** : liste par affaire, recherche, re-téléchargement, suppression.
 
-- **En ligne (Vercel)** : base PostgreSQL partagée. Variables d'environnement du
-  projet Vercel : `DATABASE_URL` (créée par Storage → Neon) et `SOMACHAME_CLE`
-  (clé d'accès aux projets, à choisir). Sans clé, la page Projets reste fermée.
-- **Sur le poste** : base SQLite dans `%LOCALAPPDATA%\SOMACHAME\projets.db`,
-  utilisable sans internet. Page Projets → **Réglages** : adresse du site et clé
-  d'accès. Le poste envoie alors ses projets au site et récupère ceux des autres
-  postes, toutes les minutes et après chaque conversion ; hors ligne, ils restent
-  « en attente ». Les suppressions sont reportées dans les deux sens.
+- **En ligne (https://somachame.vercel.app)** : base PostgreSQL partagée, qui
+  fait autorité sur les comptes. Variables d'environnement du projet Vercel :
+  - `DATABASE_URL` : créée par Storage → Create Database → Neon ;
+  - `SOMACHAME_ADMIN_MDP` : mot de passe du premier compte `admin`, créé au
+    premier démarrage si aucun compte n'existe (8 caractères minimum).
+  - `SOMACHAME_SECRET` (facultatif) : clé de signature des sessions ; sinon
+    tirée au hasard et gardée en base.
+- **Sur le poste** (application de bureau) : base SQLite dans
+  `%LOCALAPPDATA%\SOMACHAME\projets.db`. La connexion est vérifiée par le site,
+  puis mémorisée : sans internet, un compte déjà utilisé sur ce poste peut se
+  reconnecter. Le poste envoie ses projets au site et récupère ceux des autres
+  postes, toutes les minutes et après chaque conversion, avec la session de la
+  dernière personne connectée ; hors ligne, ils restent « en attente » (icône
+  nuage dans l'en-tête). Les suppressions sont reportées dans les deux sens.
+  Adresse du site : `SOMACHAME_SERVEUR` (par défaut https://somachame.vercel.app).
 
 ## Application de bureau (Tauri)
 
