@@ -287,3 +287,36 @@ def test_poste_connexion_en_ligne_puis_hors_ligne(tmp_path):
     finally:
         poste_proc.terminate()
         poste_proc.wait(10)
+
+
+def test_gestion_references(tmp_path, site):
+    """Page Références : ajout, refus d'un profil du canevas, modification,
+    retrait réservé aux administrateurs et propagé aux postes."""
+    j = _jeton(site)
+    appel(site + "/api/utilisateurs", "POST", {"identifiant": "sara", "nom": "Sara", "mot_de_passe": "motdepasse3"}, j)
+    j_sara = connecter(site, "sara", "motdepasse3")["jeton"]
+
+    r = appel(site + "/api/references", "POST", {"profil": "ROND18", "ref": "ROND0018", "nuance": "S235JR"}, j_sara)
+    assert (r["cle"], r["auteur_nom"]) == ("rond18", "Sara")
+    with pytest.raises(urllib.error.HTTPError) as e:  # déjà dans la feuille REF du canevas
+        appel(site + "/api/references", "POST", {"profil": "HEA100", "ref": "X"}, j)
+    assert e.value.code == 409
+
+    appel(site + "/api/references/rond18", "PUT", {"ref": "ROND-18", "nuance": "S275JR"}, j)
+    assert [(x["ref"], x["nuance"]) for x in appel(site + "/api/references", jeton=j)] == [("ROND-18", "S275JR")]
+    x = appel(site + "/api/references/excel", jeton=j)
+    assert x["nombre"] == 1 and x["nom"].endswith(".xlsx")
+
+    # Un poste la reçoit, puis le retrait (admin seulement) s'y propage.
+    poste = Stockage(f"sqlite:///{(tmp_path / 'rp.db').as_posix()}")
+    sy = Synchro(poste, site)
+    sy.definir_jeton(j)
+    sy.passage()
+    assert [x["ref"] for x in poste.references()] == ["ROND-18"]
+    with pytest.raises(urllib.error.HTTPError) as e:
+        appel(site + "/api/references/rond18", "DELETE", jeton=j_sara)
+    assert e.value.code == 403
+    appel(site + "/api/references/rond18", "DELETE", jeton=j)
+    assert appel(site + "/api/references", jeton=j) == []
+    sy.passage()
+    assert poste.references() == [] and poste.references(tous=True)[0]["supprime"] == 1

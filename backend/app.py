@@ -47,7 +47,7 @@ from fastapi.staticfiles import StaticFiles
 from comptes import Comptes, creer_jeton, lire_jeton
 from stockage import FICHIERS, Stockage, url_depuis_environnement
 from synchro import Synchro
-from traitement import CATEGORIES, ErreurOF, RefArticle, _norm, charger_referentiel, traiter
+from traitement import CATEGORIES, ErreurOF, RefArticle, _formes_profil, _norm, charger_referentiel, traiter
 
 # Vercel refuse un corps de requête de plus de 4,5 Mo ; un OF en fait ~100 Ko.
 TAILLE_MAX = 4 * 1024 * 1024
@@ -482,9 +482,98 @@ def _synchro() -> Synchro:
 
 
 @app.get("/api/references")
-def lister_references(_: dict = Depends(utilisateur)):
-    """Références ajoutées depuis l'application (aussi utilisé par la synchronisation)."""
-    return STOCKAGE.references()
+def lister_references(tous: bool = False, _: dict = Depends(utilisateur)):
+    """Références ajoutées depuis l'application. tous=1 : retirées comprises (synchronisation)."""
+    return _avec_noms(STOCKAGE.references(tous))
+
+
+def _profil_du_canevas(profil: str) -> RefArticle | None:
+    formes = _formes_profil(profil)
+    return next((r for r in REFERENTIEL if _norm(r.designation) in formes), None)
+
+
+def _champs_reference(d: dict) -> tuple[str, str]:
+    ref = str(d.get("ref") or "").strip()
+    nuance = str(d.get("nuance") or "").strip()
+    if not ref:
+        raise HTTPException(400, "Indiquez la référence article.")
+    if len(ref) > 120 or len(nuance) > 60:
+        raise HTTPException(400, "Référence ou nuance trop longue.")
+    return ref, nuance
+
+
+@app.post("/api/references")
+def ajouter_reference(d: dict = Body(...), u: dict = Depends(utilisateur)):
+    """Ajoute (ou remplace) la référence d'un profil absent de la feuille REF du canevas."""
+    profil = str(d.get("profil") or "").strip()
+    if not profil:
+        raise HTTPException(400, "Indiquez le profil (désignation), ex. ROND18.")
+    ref, nuance = _champs_reference(d)
+    existant = _profil_du_canevas(profil)
+    if existant:
+        raise HTTPException(409, f"« {profil} » existe déjà dans la feuille REF du canevas ({existant.ref}).")
+    cle = _norm(profil)
+    STOCKAGE.enregistrer_reference(cle, ref, profil, nuance, u["identifiant"])
+    if SYNCHRO:
+        SYNCHRO.reveiller()
+    return _avec_noms([STOCKAGE.reference(cle)])[0]
+
+
+@app.put("/api/references/{cle}")
+def modifier_reference(cle: str, d: dict = Body(...), u: dict = Depends(utilisateur)):
+    actuelle = STOCKAGE.reference(cle)
+    if not actuelle:
+        raise HTTPException(404, "Référence introuvable.")
+    ref, nuance = _champs_reference(d)
+    STOCKAGE.enregistrer_reference(cle, ref, actuelle["designation"], nuance, u["identifiant"])
+    if SYNCHRO:
+        SYNCHRO.reveiller()
+    return _avec_noms([STOCKAGE.reference(cle)])[0]
+
+
+@app.delete("/api/references/{cle}")
+def supprimer_reference(cle: str, _: dict = Depends(administrateur)):
+    if not STOCKAGE.reference(cle) or not STOCKAGE.supprimer_reference(cle):
+        raise HTTPException(404, "Référence introuvable.")
+    if SYNCHRO:
+        SYNCHRO.reveiller()
+    return {"supprime": True}
+
+
+@app.get("/api/references/excel")
+def exporter_references(_: dict = Depends(utilisateur)):
+    """Les références ajoutées au format de la feuille REF (REF, DESIGNATION, NUANCE)."""
+    import io
+    from datetime import datetime
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.worksheet.table import Table, TableStyleInfo
+
+    liste = STOCKAGE.references()
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "REF"
+    ws.append(["REF", "DESIGNATION", "NUANCE"])
+    for r in liste:
+        ws.append([r["ref"], r["designation"], r["nuance"]])
+    if liste:
+        t = Table(displayName="References", ref=f"A1:C{len(liste) + 1}")
+        t.tableStyleInfo = TableStyleInfo(name="TableStyleMedium7", showRowStripes=True)
+        ws.add_table(t)
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="157F3C")
+    for col, largeur in zip("ABC", (22, 30, 14)):
+        ws.column_dimensions[col].width = largeur
+    ws.freeze_panes = "A2"
+    tampon = io.BytesIO()
+    wb.save(tampon)
+    return {
+        "nom": f"References REF ajoutees {datetime.now():%Y-%m-%d}.xlsx",
+        "contenu": base64.b64encode(tampon.getvalue()).decode(),
+        "nombre": len(liste),
+    }
 
 
 @app.post("/api/references/importer")

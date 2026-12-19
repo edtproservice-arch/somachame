@@ -10,6 +10,7 @@ import {
   Files,
   FolderOpen,
   KeyRound,
+  Library,
   Loader2,
   RotateCcw,
   Upload,
@@ -31,6 +32,7 @@ import { convertir, estBureau, etatSynchro, moi, preparer, session, telecharger 
 import { cn } from '@/lib/utils';
 import Profil from '@/Profil';
 import Projets from '@/Projets';
+import References from '@/References';
 
 /** Session : page de connexion tant que personne n'est connecté. */
 export default function App() {
@@ -176,6 +178,7 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
             {[
               ['projets', 'Projets', FolderOpen],
               ['convertir', 'Convertir', Workflow],
+              ['references', 'Références', Library],
             ].map(([id, libelle, Icone]) => (
               <Button
                 key={id}
@@ -209,6 +212,8 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
         {vue === 'projets' ? (
           <Projets onImporter={() => setVue('convertir')} />
+        ) : vue === 'references' ? (
+          <References utilisateur={utilisateur} />
         ) : vue === 'profil' ? (
           <Profil utilisateur={utilisateur} onMisAJour={onMisAJour} onDeconnexion={onDeconnexion} />
         ) : (

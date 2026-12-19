@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import (
-    Column, LargeBinary, MetaData, String, Table, Text, create_engine, delete, insert, inspect, or_,
+    Column, Integer, LargeBinary, MetaData, String, Table, Text, create_engine, delete, insert, inspect, or_,
     select, text, update,
 )
 
@@ -72,6 +72,7 @@ references = Table(
     Column("nuance", String(60)),
     Column("auteur", String(60)),
     Column("modifie_le", String(32), index=True),
+    Column("supprime", Integer, default=0),  # 1 = retirée (gardée pour propager la suppression)
     Column("synchronise_le", String(32)),  # poste seulement
 )
 
@@ -278,28 +279,42 @@ class Stockage:
 
     # ── Références ajoutées au référentiel REF ────────────────────────────
 
-    CHAMPS_REF = ("cle", "ref", "designation", "nuance", "auteur", "modifie_le")
+    CHAMPS_REF = ("cle", "ref", "designation", "nuance", "auteur", "modifie_le", "supprime")
 
     def enregistrer_reference(self, cle: str, ref: str, designation: str, nuance: str, auteur: str) -> None:
         """Ajoute ou remplace la référence d'un profil."""
         ligne = dict(cle=cle, ref=ref, designation=designation, nuance=nuance, auteur=auteur,
-                     modifie_le=maintenant(), synchronise_le=None)
+                     modifie_le=maintenant(), supprime=0, synchronise_le=None)
         with self.engine.begin() as c:
             if c.execute(select(references.c.cle).where(references.c.cle == cle)).first():
                 c.execute(update(references).where(references.c.cle == cle).values(**ligne))
             else:
                 c.execute(insert(references).values(**ligne))
 
-    def references(self) -> list[dict]:
+    def references(self, tous: bool = False) -> list[dict]:
+        """Références actives ; tous=True ajoute les retirées (pour la synchronisation)."""
         q = select(*[references.c[n] for n in self.CHAMPS_REF]).order_by(references.c.designation)
+        if not tous:
+            q = q.where(or_(references.c.supprime.is_(None), references.c.supprime == 0))
         with self.engine.connect() as c:
-            return [dict(l._mapping) for l in c.execute(q)]
+            return [dict(l._mapping, supprime=int(l.supprime or 0)) for l in c.execute(q)]
+
+    def reference(self, cle: str) -> dict | None:
+        return next((r for r in self.references() if r["cle"] == cle), None)
+
+    def supprimer_reference(self, cle: str) -> bool:
+        """Retire une référence ; la ligne reste pour propager la suppression."""
+        with self.engine.begin() as c:
+            res = c.execute(update(references).where(references.c.cle == cle).values(
+                supprime=1, modifie_le=maintenant(), synchronise_le=None))
+        return res.rowcount > 0
 
     def importer_reference(self, d: dict, synchronise: bool = False) -> bool:
         """Copie une référence venue de l'autre base si elle est plus récente."""
         ligne = {n: d.get(n) for n in self.CHAMPS_REF}
         if not ligne["cle"] or not ligne["ref"] or not ligne["modifie_le"]:
             raise ValueError("référence incomplète")
+        ligne["supprime"] = 1 if ligne.get("supprime") else 0
         ligne["synchronise_le"] = ligne["modifie_le"] if synchronise else None
         with self.engine.begin() as c:
             actuel = c.execute(select(references.c.modifie_le).where(references.c.cle == ligne["cle"])).first()

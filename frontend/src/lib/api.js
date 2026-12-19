@@ -166,3 +166,14 @@ export const modifierProfil = (champs) =>
 /** Classeur Excel des projets donnés par leur clé, dans cet ordre. */
 export const exporterListeProjets = (cles) =>
   appel('/api/projets/liste-excel', { method: 'POST', body: JSON.stringify({ cles }) });
+
+// ───────────────────────────── Références ajoutées à REF ─────────────────────────────
+
+export const listerReferences = () => appel('/api/references');
+export const ajouterReference = (r) =>
+  appel('/api/references', { method: 'POST', body: JSON.stringify(r) });
+export const modifierReference = (cle, r) =>
+  appel(`/api/references/${encodeURIComponent(cle)}`, { method: 'PUT', body: JSON.stringify(r) });
+export const supprimerReference = (cle) =>
+  appel(`/api/references/${encodeURIComponent(cle)}`, { method: 'DELETE' });
+export const exporterReferences = () => appel('/api/references/excel');
