@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, FileSpreadsheet, Library, Loader2, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, FileSpreadsheet, Library, Loader2, Lock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Avatar } from '@/components/avatar';
@@ -24,6 +24,7 @@ import {
   exporterReferences,
   listerReferences,
   modifierReference,
+  referencesCanevas,
   supprimerReference,
   telecharger,
 } from '@/lib/api';
@@ -31,17 +32,27 @@ import {
 const dateCourte = (iso) =>
   iso ? new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 
-/** Page « Références » : les références ajoutées à la feuille REF depuis l'application. */
+const PAR_PAGE = 100;
+const SOURCES = [
+  ['toutes', 'Toutes'],
+  ['ajoutees', 'Ajoutées'],
+  ['canevas', 'Canevas REF'],
+];
+
+/** Page « Références » : la feuille REF du canevas et les références ajoutées depuis l'application. */
 export default function References({ utilisateur }) {
-  const [liste, setListe] = useState(null);
+  const [ajoutees, setAjoutees] = useState(null);
+  const [canevas, setCanevas] = useState(null);
   const [erreur, setErreur] = useState('');
   const [recherche, setRecherche] = useState('');
+  const [source, setSource] = useState('toutes');
+  const [limite, setLimite] = useState(PAR_PAGE);
   const [aSupprimer, setASupprimer] = useState(null);
   const admin = utilisateur?.role === 'admin';
 
   const charger = useCallback(async () => {
     try {
-      setListe(await listerReferences());
+      setAjoutees((await listerReferences()).map((r) => ({ ...r, source: 'ajoutee' })));
       setErreur('');
     } catch (e) {
       setErreur(e.message);
@@ -50,7 +61,17 @@ export default function References({ utilisateur }) {
 
   useEffect(() => {
     charger();
+    referencesCanevas()
+      .then((l) => setCanevas(l.map((r, i) => ({ ...r, source: 'canevas', cle: `canevas-${i}` }))))
+      .catch((e) => setErreur(e.message));
   }, [charger]);
+
+  const liste = useMemo(() => {
+    if (!ajoutees || !canevas) return null;
+    if (source === 'ajoutees') return ajoutees;
+    if (source === 'canevas') return canevas;
+    return [...ajoutees, ...canevas];
+  }, [ajoutees, canevas, source]);
 
   const visibles = useMemo(() => {
     const q = recherche.trim().toLowerCase();
@@ -60,6 +81,8 @@ export default function References({ utilisateur }) {
       [r.designation, r.ref, r.nuance, r.auteur_nom, r.auteur].some((v) => (v || '').toLowerCase().includes(q)),
     );
   }, [liste, recherche]);
+
+  useEffect(() => setLimite(PAR_PAGE), [recherche, source]);
 
   async function confirmerSuppression() {
     const r = aSupprimer;
@@ -78,8 +101,9 @@ export default function References({ utilisateur }) {
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Références REF</h1>
         <p className="text-sm text-muted-foreground">
-          Références ajoutées pour les profils absents de la feuille REF du canevas. Elles servent à toutes les
-          conversions et sont ajoutées à la feuille REF de chaque CANVA NOMECLATURE généré.
+          Toutes les références de la feuille REF du canevas CANVA NOMECLATURE, et celles ajoutées pour les profils
+          qui n'y figurent pas. Les références ajoutées servent à toutes les conversions et sont ajoutées à la feuille
+          REF de chaque canevas généré.
         </p>
       </div>
 
@@ -97,7 +121,33 @@ export default function References({ utilisateur }) {
         </div>
       ) : (
         <div className="space-y-4">
-          <BarreOutils recherche={recherche} setRecherche={setRecherche} nombre={liste.length} visibles={visibles.length} />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border bg-muted/40 p-0.5">
+              {SOURCES.map(([cle, libelle]) => {
+                const n = cle === 'ajoutees' ? ajoutees.length : cle === 'canevas' ? canevas.length : ajoutees.length + canevas.length;
+                return (
+                  <button
+                    key={cle}
+                    type="button"
+                    onClick={() => setSource(cle)}
+                    className={
+                      'rounded-md px-3 py-1 text-xs font-medium transition-colors ' +
+                      (source === cle ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')
+                    }
+                  >
+                    {libelle} <span className="text-muted-foreground">{n}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <BarreOutils
+            recherche={recherche}
+            setRecherche={setRecherche}
+            nombre={liste.length}
+            visibles={visibles.length}
+            nbAjoutees={ajoutees.length}
+          />
           {visibles.length === 0 ? (
             <Card className="flex flex-col items-center gap-3 py-12 text-center">
               <div className="flex size-11 items-center justify-center rounded-lg bg-muted">
@@ -106,7 +156,9 @@ export default function References({ utilisateur }) {
               <p className="text-sm text-muted-foreground">
                 {recherche
                   ? 'Aucune référence ne correspond.'
-                  : "Aucune référence ajoutée pour l'instant. Elles apparaissent ici quand vous en saisissez une pendant une conversion, ou avec le formulaire ci-dessus."}
+                  : source === 'ajoutees'
+                    ? "Aucune référence ajoutée pour l'instant. Elles apparaissent ici quand vous en saisissez une pendant une conversion, ou avec le formulaire ci-dessus."
+                    : 'Aucune référence.'}
               </p>
             </Card>
           ) : (
@@ -117,17 +169,28 @@ export default function References({ utilisateur }) {
                     <th className="px-5 py-3 font-medium">Profil (désignation)</th>
                     <th className="px-4 py-3 font-medium">Référence</th>
                     <th className="px-4 py-3 font-medium">Nuance</th>
-                    <th className="px-4 py-3 font-medium">Ajoutée par</th>
+                    <th className="px-4 py-3 font-medium">Source</th>
                     <th className="px-4 py-3 font-medium">Date</th>
                     <th className="px-5 py-3 text-right font-medium">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {visibles.map((r) => (
+                  {visibles.slice(0, limite).map((r) => (
                     <LigneReference key={r.cle} r={r} admin={admin} onChange={charger} onSupprimer={() => setASupprimer(r)} />
                   ))}
                 </tbody>
               </table>
+              {visibles.length > limite && (
+                <div className="flex items-center justify-center gap-3 border-t px-5 py-3 text-xs text-muted-foreground">
+                  {limite} sur {visibles.length} affichées
+                  <Button size="sm" variant="outline" onClick={() => setLimite((l) => l + PAR_PAGE * 3)}>
+                    Afficher plus
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setLimite(visibles.length)}>
+                    Tout afficher
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -206,7 +269,7 @@ function FormulaireAjout({ onAjout }) {
   );
 }
 
-function BarreOutils({ recherche, setRecherche, nombre, visibles }) {
+function BarreOutils({ recherche, setRecherche, nombre, visibles, nbAjoutees }) {
   const [exporte, setExporte] = useState(false);
 
   async function exporter() {
@@ -233,7 +296,13 @@ function BarreOutils({ recherche, setRecherche, nombre, visibles }) {
         <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Rechercher…" className="h-8 pl-8" />
       </div>
-      <Button size="sm" variant="outline" onClick={exporter} disabled={exporte || !nombre} title="Exporter au format de la feuille REF">
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={exporter}
+        disabled={exporte || !nbAjoutees}
+        title="Exporter les références ajoutées, au format de la feuille REF"
+      >
         {exporte ? <Loader2 className="animate-spin text-green-600" /> : <FileSpreadsheet className="text-green-600" />}
         Exporter
       </Button>
@@ -261,6 +330,25 @@ function LigneReference({ r, admin, onChange, onSupprimer }) {
   }
 
   const nom = r.auteur_nom || r.auteur;
+  if (r.source === 'canevas')
+    return (
+      <tr className="transition-colors hover:bg-muted/30">
+        <td className="px-5 py-2.5 font-medium">{r.designation || '—'}</td>
+        <td className="px-4 py-2.5 font-mono text-[13px]">{r.ref}</td>
+        <td className="px-4 py-2.5 text-muted-foreground">{r.nuance || '—'}</td>
+        <td className="px-4 py-2.5">
+          <span className="inline-flex items-center rounded-md border bg-muted/40 px-1.5 py-0.5 text-xs text-muted-foreground">
+            Canevas REF
+          </span>
+        </td>
+        <td className="px-4 py-2.5 text-muted-foreground">—</td>
+        <td className="px-5 py-2.5">
+          <div className="flex justify-end pr-2 text-muted-foreground/60" title="Référence du canevas : modifiable dans le fichier modèle">
+            <Lock className="size-3.5" />
+          </div>
+        </td>
+      </tr>
+    );
   return (
     <tr className="transition-colors hover:bg-muted/30">
       <td className="px-5 py-3 font-medium">{r.designation}</td>

@@ -535,6 +535,12 @@ def lister_references(tous: bool = False, _: dict = Depends(utilisateur)):
     return _avec_noms(STOCKAGE.references(tous))
 
 
+@app.get("/api/references/canevas")
+def references_du_canevas(_: dict = Depends(utilisateur)):
+    """Références de la feuille REF du canevas CANVA NOMECLATURE (lecture seule)."""
+    return [{"ref": r.ref, "designation": r.designation, "nuance": r.nuance} for r in REFERENTIEL]
+
+
 def _profil_du_canevas(profil: str) -> RefArticle | None:
     formes = _formes_profil(profil)
     return next((r for r in REFERENTIEL if _norm(r.designation) in formes), None)
