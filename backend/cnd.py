@@ -229,6 +229,19 @@ class RepereOF:
     num_of: str
     designation: str
     niveau: str   # assemblage / piece
+    poids: float = 0.0   # poids unitaire (kg)
+    qte: float = 1.0     # quantité dans l'OF
+
+
+SEUIL_POIDS = 0.20   # poids contrôlé exigé : 20 % du poids total du projet
+
+
+def _pieces_controlees(controles: list[dict]) -> int:
+    """Nombre de pièces d'un même repère contrôlées : le plus grand nombre de
+    contrôles d'un même type (5 PV VT sur BD1-2 = 5 pièces ; VT + PT sur la même
+    pièce = 1)."""
+    par_type = Counter(c.get("type") or "saisi" for c in controles)
+    return max(par_type.values()) if par_type else 0
 
 
 def comparer(controles: list[dict], reperes_of: list[RepereOF], projet: str) -> dict:
@@ -265,9 +278,36 @@ def comparer(controles: list[dict], reperes_of: list[RepereOF], projet: str) -> 
     assemblages = {cle_repere(r.repere): r for r in reperes_of if r.code_affaire == projet and r.niveau == "assemblage"}
     controles_cles = {cle_repere(c["repere"]) for c in controles}
     non_controles = [asdict(r) for k, r in sorted(assemblages.items()) if k not in controles_cles]
+
+    # Poids : total du projet = somme des assemblages (liste d'expédition) ;
+    # poids contrôlé = poids unitaire × pièces contrôlées (au plus la quantité de l'OF).
+    total = sum(r.poids * (r.qte or 1) for r in assemblages.values())
+    if not total:
+        total = sum(r.poids * (r.qte or 1) for r in reperes_of if r.code_affaire == projet)
+    poids: dict[str, dict] = {}
+    for cle in dict.fromkeys(l["cle"] for l in lignes):
+        groupe = [l for l in lignes if l["cle"] == cle]
+        if groupe[0]["statut"] != "trouve":
+            continue
+        ref = next((o for o in groupe[0]["of"] if o["niveau"] == "assemblage"), groupe[0]["of"][0])
+        qte_of = ref["qte"] or 1
+        pieces = min(_pieces_controlees(groupe), int(qte_of) if qte_of >= 1 else 1)
+        poids[cle] = {"unitaire": ref["poids"], "qte_of": qte_of, "pieces": pieces,
+                      "controle": round(ref["poids"] * pieces, 2)}
+    controle = round(sum(p["controle"] for p in poids.values()), 2)
+    taux = controle / total if total else 0.0
     return {
         "lignes": lignes,
         "non_controles": non_controles,
+        "poids": poids,
+        "poids_resume": {
+            "total": round(total, 2),
+            "controle": controle,
+            "taux": round(taux, 4),
+            "seuil": SEUIL_POIDS,
+            "atteint": bool(total) and taux >= SEUIL_POIDS,
+            "manque": round(max(0.0, SEUIL_POIDS * total - controle), 2),
+        },
         "resume": {
             "controles": len(lignes),
             "trouves": sum(1 for l in lignes if l["statut"] == "trouve"),

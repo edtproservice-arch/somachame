@@ -44,3 +44,21 @@ def test_lecture_pages_reelles():
     assert [r.resultat for r in vt.reperes][2:4] == ["conforme_apres_reparation", "conforme"]
     pt = cnd.lire_page(images[8], 9)
     assert (pt.type, pt.projet, [r.repere for r in pt.reperes]) == ("PT", "2685", ["164-BD5-4"])
+
+
+def test_poids_controle_sur_poids_total():
+    """Poids contrôlé = poids unitaire × pièces contrôlées (≤ qté OF) ; seuil 20 %."""
+    of = [
+        cnd.RepereOF("2685-164-BD1-2", "2685", "164", "BRACON", "assemblage", 50.0, 4),   # 200 kg
+        cnd.RepereOF("2685-164-BD5-4", "2685", "164", "POTEAU", "assemblage", 300.0, 1),  # 300 kg
+        cnd.RepereOF("2685-165-BA1-2", "2685", "165", "POUTRE", "assemblage", 500.0, 1),  # 500 kg
+    ]
+    # BD1-2 : 5 PV VT (au plus 4 pièces dans l'OF) + 1 PT → 4 pièces × 50 = 200 kg
+    controles = [{"repere": "BD1-2", "type": "VT"}] * 5 + [{"repere": "BD1-2", "type": "PT"}]
+    r = cnd.comparer(controles, of, "2685")
+    p = r["poids_resume"]
+    assert (p["total"], p["controle"], p["taux"], p["atteint"]) == (1000.0, 200.0, 0.2, True)
+    assert r["poids"]["BD1-2"]["pieces"] == 4
+
+    r = cnd.comparer([{"repere": "164-BD1-2", "type": "VT"}], of, "2685")
+    assert (r["poids_resume"]["controle"], r["poids_resume"]["atteint"], r["poids_resume"]["manque"]) == (50.0, False, 150.0)

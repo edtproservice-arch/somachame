@@ -346,6 +346,8 @@ function Resultat({ r }) {
           </AlertDescription>
         </Alert>
       )}
+      <PoidsControle p={r.poids_resume} projet={r.projet} />
+
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Chiffre titre="Repères contrôlés" valeur={groupes.length} detail={`${s.controles} contrôles`} />
         <Chiffre titre="Dans les OF du projet" valeur={groupes.filter((g) => g.statut === 'trouve').length} ton="text-primary" />
@@ -376,6 +378,7 @@ function Resultat({ r }) {
               <th className="px-4 py-3 font-medium">Contrôles</th>
               <th className="px-4 py-3 font-medium">Résultat</th>
               <th className="px-4 py-3 font-medium">Dans l'OF</th>
+              <th className="px-4 py-3 text-right font-medium">Poids contrôlé</th>
             </tr>
           </thead>
           <tbody className="divide-y">
@@ -424,6 +427,18 @@ function Resultat({ r }) {
                       </p>
                     ))}
                   </td>
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    {r.poids[g.cle] ? (
+                      <>
+                        <p className="font-medium">{kg(r.poids[g.cle].controle)}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {r.poids[g.cle].pieces}/{r.poids[g.cle].qte_of} pc × {kg(r.poids[g.cle].unitaire)}
+                        </p>
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
                 </tr>
               );
             })}
@@ -455,6 +470,53 @@ function Resultat({ r }) {
         </Card>
       )}
     </div>
+  );
+}
+
+const kg = (v) => `${(v ?? 0).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} kg`;
+
+/** Exigence : poids des pièces contrôlées ≥ 20 % du poids total du projet. */
+function PoidsControle({ p, projet }) {
+  const pct = (x) => `${(x * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`;
+  const largeur = Math.min(100, p.taux * 100);
+  return (
+    <Card className={cn('p-5', p.atteint ? 'border-primary/40' : 'border-destructive/40')}>
+      <div className="flex flex-wrap items-start gap-4">
+        <div className={cn('rounded-lg p-2', p.atteint ? 'bg-primary/10 text-primary' : 'bg-destructive/10 text-destructive')}>
+          {p.atteint ? <CheckCircle2 className="size-5" /> : <XCircle className="size-5" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm text-muted-foreground">Poids contrôlé · projet {projet}</p>
+          <p className="text-2xl font-semibold tracking-tight">
+            {pct(p.taux)}{' '}
+            <span className="text-base font-normal text-muted-foreground">
+              {kg(p.controle)} sur {kg(p.total)}
+            </span>
+          </p>
+          <p className={cn('text-sm font-medium', p.atteint ? 'text-primary' : 'text-destructive')}>
+            {!p.total
+              ? 'Poids total du projet inconnu'
+              : p.atteint
+                ? `Exigence de ${pct(p.seuil)} atteinte`
+                : `Insuffisant : il manque ${kg(p.manque)} pour atteindre ${pct(p.seuil)}`}
+          </p>
+        </div>
+      </div>
+      <div className="relative mt-4 h-2.5 rounded-full bg-muted">
+        <div
+          className={cn('h-full rounded-full transition-all', p.atteint ? 'bg-primary' : 'bg-destructive')}
+          style={{ width: `${largeur}%` }}
+        />
+        <div className="absolute -top-1 h-[18px] w-0.5 bg-foreground/70" style={{ left: `${p.seuil * 100}%` }} />
+        <span className="absolute top-3 -translate-x-1/2 text-[11px] text-muted-foreground" style={{ left: `${p.seuil * 100}%` }}>
+          {pct(p.seuil)}
+        </span>
+      </div>
+      <p className="mt-6 text-xs text-muted-foreground">
+        Poids total : assemblages des OF du projet (liste d'expédition). Poids contrôlé : poids unitaire × pièces
+        contrôlées (au plus la quantité de l'OF), pour les repères trouvés dans le projet.
+      </p>
+    </Card>
   );
 }
 

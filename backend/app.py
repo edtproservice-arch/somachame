@@ -659,8 +659,11 @@ def _reperes_des_of() -> list[cnd.RepereOF]:
                     for l in lignes:
                         if l.repere and l.repere not in vus:
                             vus.add(l.repere)
+                            if niveau == "piece" and not l.qualite:
+                                continue  # entête d'assemblage de la liste d'assemblage
                             reperes.append(cnd.RepereOF(l.repere, p["code_affaire"], p["num_of"],
-                                                        l.designation or l.profil or "", niveau))
+                                                        l.designation or l.profil or "", niveau,
+                                                        float(l.poids or 0), float(l.qte or 1)))
             cache = _REPERES_OF[p["cle"]] = (p["modifie_le"], reperes)
         tous += cache[1]
     return tous
