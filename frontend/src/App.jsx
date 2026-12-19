@@ -7,12 +7,14 @@ import {
   CloudOff,
   Download,
   FileSpreadsheet,
+  Files,
   FolderOpen,
   KeyRound,
   Loader2,
   RotateCcw,
   Upload,
   Workflow,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -81,7 +83,9 @@ export default function App() {
 }
 
 function Application({ utilisateur, onMisAJour, onDeconnexion }) {
-  const [fichier, setFichier] = useState(null);
+  const [fichiers, setFichiers] = useState([]); // un ou plusieurs OF déposés
+  const fichier = fichiers.length === 1 ? fichiers[0] : null;
+  const [lot, setLot] = useState(null); // plusieurs OF : [{ fichier, etat, resultat, erreur }]
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState('');
   const [resultat, setResultat] = useState(null);
@@ -90,7 +94,39 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
   const [refsSaisies, setRefsSaisies] = useState({});
 
 
+  async function lancerLot() {
+    const file = fichiers.map((f) => ({ fichier: f, etat: 'attente' }));
+    setLot(file);
+    setEnCours(true);
+    setErreur('');
+    let ok = 0;
+    for (let i = 0; i < file.length; i++) {
+      setLot((l) => l.map((x, j) => (j === i ? { ...x, etat: 'encours' } : x)));
+      try {
+        const r = await convertir({ fichier: file[i].fichier, refsManuelles: {} });
+        ok += 1;
+        setLot((l) => l.map((x, j) => (j === i ? { ...x, etat: 'ok', resultat: r } : x)));
+      } catch (e) {
+        setLot((l) => l.map((x, j) => (j === i ? { ...x, etat: 'erreur', erreur: e.message } : x)));
+      }
+    }
+    setEnCours(false);
+    const ko = file.length - ok;
+    if (ko) toast.warning(`${ok} OF convertis sur ${file.length}`, { description: `${ko} en erreur : voir la liste.` });
+    else toast.success(`${ok} OF convertis`, { description: 'Projets enregistrés ; canevas prêts à télécharger.' });
+  }
+
+  /** Lot : ouvrir un OF en détail (saisie des références manquantes…). */
+  function detailler(element) {
+    setFichiers([element.fichier]);
+    setResultat(element.resultat ?? null);
+    setErreur(element.erreur ?? '');
+    setRefsSaisies({});
+    setLot(null);
+  }
+
   async function lancer(refsManuelles = refsSaisies) {
+    if (fichiers.length > 1) return lancerLot();
     if (!fichier) return;
     setEnCours(true);
     setErreur('');
@@ -115,7 +151,8 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
   }
 
   function recommencer() {
-    setFichier(null);
+    setFichiers([]);
+    setLot(null);
     setResultat(null);
     setRefsSaisies({});
     setErreur('');
@@ -174,29 +211,39 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight">Générer les canevas d'import</h1>
           <p className="text-sm text-muted-foreground">
-            Déposez l'Ordre de Fabrication : il est réorganisé en <strong>CANVA DE PRODUIT</strong> et{' '}
-            <strong>CANVA NOMECLATURE</strong>, prêts pour l'import.
+            Déposez un ou plusieurs Ordres de Fabrication : chacun est réorganisé en <strong>CANVA DE PRODUIT</strong>{' '}
+            et <strong>CANVA NOMECLATURE</strong>, prêts pour l'import.
           </p>
         </div>
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">1. Ordre de fabrication</CardTitle>
+            <CardTitle className="text-base">1. Ordres de fabrication</CardTitle>
             <CardDescription>Classeur .xlsx avec les feuilles DONNEES, Liste Expédition, Liste Assemblage et Liste Débitage.</CardDescription>
           </CardHeader>
           <CardContent>
-            <ZoneDepot fichier={fichier} onFichier={(f) => { setFichier(f); setResultat(null); setErreur(''); setRefsSaisies({}); }} desactive={enCours} />
+            <ZoneDepot
+              fichiers={fichiers}
+              onFichiers={(f) => { setFichiers(f); setResultat(null); setLot(null); setErreur(''); setRefsSaisies({}); }}
+              desactive={enCours}
+            />
 
           </CardContent>
           <CardFooter className="justify-end gap-2">
-            {(fichier || resultat) && (
+            {(fichiers.length > 0 || resultat) && (
               <Button variant="secondary" onClick={recommencer} disabled={enCours}>
                 <RotateCcw /> Recommencer
               </Button>
             )}
-            <Button onClick={() => lancer()} disabled={!fichier || enCours}>
+            <Button onClick={() => lancer()} disabled={!fichiers.length || enCours}>
               {enCours ? <Loader2 className="animate-spin" /> : <Workflow />}
-              {enCours ? 'Traitement…' : 'Générer les canevas'}
+              {enCours
+                ? lot
+                  ? `Traitement ${lot.filter((x) => x.etat === 'ok' || x.etat === 'erreur').length + 1}/${lot.length}…`
+                  : 'Traitement…'
+                : fichiers.length > 1
+                  ? `Générer les canevas des ${fichiers.length} OF`
+                  : 'Générer les canevas'}
             </Button>
           </CardFooter>
         </Card>
@@ -209,7 +256,9 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
           </Alert>
         )}
 
-        {resultat && (
+        {lot && <ResultatLot lot={lot} onDetail={detailler} />}
+
+        {!lot && resultat && (
           <Resultat
             r={resultat}
             refsSaisies={refsSaisies}
@@ -224,49 +273,194 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
   );
 }
 
-function ZoneDepot({ fichier, onFichier, desactive }) {
+function ZoneDepot({ fichiers, onFichiers, desactive }) {
   const entree = useRef(null);
   const [survol, setSurvol] = useState(false);
 
   function choisir(liste) {
-    const f = liste?.[0];
-    if (!f) return;
-    if (!/\.xlsx?m?$/i.test(f.name)) {
-      toast.error('Format non pris en charge', { description: 'Déposez un classeur Excel .xlsx.' });
-      return;
+    const tous = [...(liste ?? [])];
+    if (!tous.length) return;
+    const bons = tous.filter((f) => /\.xlsx?m?$/i.test(f.name));
+    if (bons.length < tous.length) {
+      toast.error('Format non pris en charge', {
+        description: `${tous.length - bons.length} fichier(s) ignoré(s) : déposez des classeurs Excel .xlsx.`,
+      });
     }
-    onFichier(f);
+    if (bons.length) onFichiers(bons);
+  }
+
+  function retirer(e, index) {
+    e.stopPropagation();
+    onFichiers(fichiers.filter((_, i) => i !== index));
   }
 
   return (
-    <button
-      type="button"
-      disabled={desactive}
-      onClick={() => entree.current?.click()}
-      onDragOver={(e) => { e.preventDefault(); setSurvol(true); }}
-      onDragLeave={() => setSurvol(false)}
-      onDrop={(e) => { e.preventDefault(); setSurvol(false); choisir(e.dataTransfer.files); }}
-      className={cn(
-        'flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted px-6 py-10 text-center transition-colors',
-        'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50',
-        survol && 'border-primary bg-primary/5'
+    <div className="space-y-3">
+      <button
+        type="button"
+        disabled={desactive}
+        onClick={() => entree.current?.click()}
+        onDragOver={(e) => { e.preventDefault(); setSurvol(true); }}
+        onDragLeave={() => setSurvol(false)}
+        onDrop={(e) => { e.preventDefault(); setSurvol(false); choisir(e.dataTransfer.files); }}
+        className={cn(
+          'flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted px-6 py-10 text-center transition-colors',
+          'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50',
+          survol && 'border-primary bg-primary/5'
+        )}
+      >
+        <input
+          ref={entree}
+          type="file"
+          accept=".xlsx,.xlsm"
+          multiple
+          className="hidden"
+          onChange={(e) => { choisir(e.target.files); e.target.value = ''; }}
+        />
+        {fichiers.length === 1 ? (
+          <>
+            <FileSpreadsheet className="size-8 text-primary" />
+            <p className="text-sm font-medium">{fichiers[0].name}</p>
+            <p className="text-xs text-muted-foreground">
+              {(fichiers[0].size / 1024).toFixed(0)} Ko · cliquez pour changer, ou choisissez-en plusieurs
+            </p>
+          </>
+        ) : fichiers.length > 1 ? (
+          <>
+            <Files className="size-8 text-primary" />
+            <p className="text-sm font-medium">{fichiers.length} OF sélectionnés</p>
+            <p className="text-xs text-muted-foreground">Cliquez pour choisir d'autres fichiers</p>
+          </>
+        ) : (
+          <>
+            <Upload className="size-8 text-muted-foreground" />
+            <p className="text-sm font-medium">Glissez un ou plusieurs OF ici, ou cliquez pour les choisir</p>
+            <p className="text-xs text-muted-foreground">Ordre de fabrication OF;xxxx-Rev xx.xlsx · sélection multiple avec Ctrl</p>
+          </>
+        )}
+      </button>
+
+      {fichiers.length > 1 && (
+        <ul className="divide-y rounded-lg border">
+          {fichiers.map((f, i) => (
+            <li key={`${f.name}-${i}`} className="flex items-center gap-3 px-3 py-2 text-sm">
+              <FileSpreadsheet className="size-4 shrink-0 text-primary" />
+              <span className="min-w-0 flex-1 truncate" title={f.name}>{f.name}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">{(f.size / 1024).toFixed(0)} Ko</span>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 text-muted-foreground hover:text-destructive"
+                onClick={(e) => retirer(e, i)}
+                disabled={desactive}
+                aria-label={`Retirer ${f.name}`}
+              >
+                <X />
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
-    >
-      <input ref={entree} type="file" accept=".xlsx,.xlsm" className="hidden" onChange={(e) => { choisir(e.target.files); e.target.value = ''; }} />
-      {fichier ? (
-        <>
-          <FileSpreadsheet className="size-8 text-primary" />
-          <p className="text-sm font-medium">{fichier.name}</p>
-          <p className="text-xs text-muted-foreground">{(fichier.size / 1024).toFixed(0)} Ko · cliquez pour changer de fichier</p>
-        </>
-      ) : (
-        <>
-          <Upload className="size-8 text-muted-foreground" />
-          <p className="text-sm font-medium">Glissez l'OF ici, ou cliquez pour le choisir</p>
-          <p className="text-xs text-muted-foreground">Ordre de fabrication OF;xxxx-Rev xx.xlsx</p>
-        </>
+    </div>
+  );
+}
+
+/** Plusieurs OF : une ligne par fichier, son état et ses deux canevas. */
+function ResultatLot({ lot, onDetail }) {
+  const finis = lot.filter((x) => x.etat === 'ok' || x.etat === 'erreur').length;
+  return (
+    <Card>
+      <CardHeader className="flex-row items-center gap-3 space-y-0">
+        {finis < lot.length ? (
+          <Loader2 className="size-5 animate-spin text-primary" />
+        ) : (
+          <CheckCircle2 className="size-5 text-success" />
+        )}
+        <div>
+          <CardTitle className="text-base">2. Conversion des OF</CardTitle>
+          <CardDescription>
+            {finis < lot.length ? `${finis} sur ${lot.length} traités…` : `${lot.length} OF traités · chaque OF est enregistré dans Projets`}
+          </CardDescription>
+        </div>
+      </CardHeader>
+      <CardContent className="px-0 pb-2">
+        <ul className="divide-y border-t">
+          {lot.map((x, i) => (
+            <LigneLot key={i} x={x} onDetail={() => onDetail(x)} />
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
+function LigneLot({ x, onDetail }) {
+  const r = x.resultat;
+  const manquants = r?.manquants?.length ?? 0;
+  const alertes = r ? r.alertes.filter((a) => !a.includes('absent du référentiel REF')).length : 0;
+
+  async function recuperer(sortie) {
+    try {
+      const chemin = await telecharger(sortie.contenu, sortie.nom);
+      if (estBureau && chemin) toast.success('Fichier enregistré', { description: chemin });
+    } catch (e) {
+      toast.error('Téléchargement impossible', { description: e.message });
+    }
+  }
+
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 py-3">
+      <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+        {x.etat === 'encours' ? (
+          <Loader2 className="size-4 animate-spin text-primary" />
+        ) : x.etat === 'erreur' ? (
+          <AlertTriangle className="size-4 text-destructive" />
+        ) : (
+          <FileSpreadsheet className={cn('size-4', x.etat === 'ok' ? 'text-primary' : 'text-muted-foreground')} />
+        )}
+      </div>
+      <div className="min-w-48 flex-1">
+        <p className="truncate text-sm font-medium" title={x.fichier.name}>
+          {r ? `OF ${r.parametres.source} · Affaire ${r.parametres.code_projet}` : x.fichier.name}
+        </p>
+        <p className="truncate text-xs text-muted-foreground">
+          {x.etat === 'attente' && 'En attente'}
+          {x.etat === 'encours' && 'Conversion en cours…'}
+          {x.etat === 'erreur' && <span className="text-destructive">{x.erreur}</span>}
+          {x.etat === 'ok' && (r.of.designation || x.fichier.name)}
+        </p>
+        {x.etat === 'ok' && (manquants > 0 || alertes > 0) && (
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {manquants > 0 && (
+              <Badge variant="outline" className="border-transparent bg-warning/15 font-normal text-warning">
+                {manquants} référence(s) REF manquante(s)
+              </Badge>
+            )}
+            {alertes > 0 && (
+              <Badge variant="outline" className="border-transparent bg-warning/15 font-normal text-warning">
+                {alertes} alerte(s)
+              </Badge>
+            )}
+          </div>
+        )}
+      </div>
+      {x.etat === 'ok' && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button size="sm" variant="outline" onClick={() => recuperer(r.produit)}>
+            <FileSpreadsheet className="text-primary" /> Produit
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => recuperer(r.nomenclature)}>
+            <FileSpreadsheet className="text-primary" /> Nomenclature
+          </Button>
+          <Button size="sm" variant={manquants ? 'default' : 'ghost'} onClick={onDetail}>
+            {manquants ? 'Compléter' : 'Détails'}
+          </Button>
+        </div>
       )}
-    </button>
+      {x.etat === 'erreur' && (
+        <Button size="sm" variant="ghost" onClick={onDetail}>Détails</Button>
+      )}
+    </li>
   );
 }
 
