@@ -119,7 +119,9 @@ class Stockage:
     def __init__(self, url: str, serveur: bool | None = None):
         self.url = url
         self.en_ligne = role_serveur(url) if serveur is None else serveur
-        self.engine = create_engine(url, pool_pre_ping=True)
+        # Neon passe par un « pooler » (PgBouncer) : pas de requêtes préparées.
+        options = {"connect_args": {"prepare_threshold": None}} if url.startswith("postgresql+psycopg") else {}
+        self.engine = create_engine(url, pool_pre_ping=True, **options)
         meta.create_all(self.engine)
         self._migrer()
 
