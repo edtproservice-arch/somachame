@@ -106,9 +106,6 @@ export default function Projets({ onImporter }) {
               className="h-9 pl-8"
             />
           </div>
-          <Button variant="outline" onClick={onImporter}>
-            <Upload /> Importer
-          </Button>
         </div>
       </div>
 
