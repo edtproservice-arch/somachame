@@ -1,14 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  Boxes,
-  Briefcase,
-  ChevronDown,
-  ClipboardList,
-  Download,
   FileSpreadsheet,
+  LayoutGrid,
+  List,
   Loader2,
-  Network,
   Search,
   Trash2,
   Upload,
@@ -17,6 +13,7 @@ import { toast } from 'sonner';
 
 import { Avatar } from '@/components/avatar';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -26,41 +23,19 @@ import { cn } from '@/lib/utils';
 const dateCourte = (iso) =>
   iso ? new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 
-/** Les trois documents d'un projet : l'OF déposé et les deux canevas générés. */
-const DOCUMENTS = [
-  { quoi: 'of', titre: "Ordre de fabrication", Icone: ClipboardList },
-  { quoi: 'produit', titre: 'Canva de produit', Icone: Boxes },
-  { quoi: 'nomenclature', titre: 'Canva nomenclature', Icone: Network },
+const FICHIERS = [
+  ['of', 'OF'],
+  ['produit', 'Produit'],
+  ['nomenclature', 'Nomenclature'],
 ];
 
-/** Téléchargement d'un document d'un projet ; `occupe` = « clé:quoi » en cours. */
-function useTelechargement() {
-  const [occupe, setOccupe] = useState('');
-  async function telechargerDoc(p, quoi) {
-    if (occupe) return;
-    setOccupe(`${p.cle}:${quoi}`);
-    try {
-      const f = await fichierProjet(p.cle, quoi);
-      const chemin = await telecharger(f.contenu, f.nom);
-      if (estBureau && chemin) toast.success('Fichier enregistré', { description: chemin });
-      else if (!estBureau) toast.success('Téléchargement lancé', { description: f.nom });
-    } catch (e) {
-      toast.error('Téléchargement impossible', { description: e.message });
-    } finally {
-      setOccupe('');
-    }
-  }
-  return { occupe, telechargerDoc };
-}
-
-/** Page « Projets » (accueil) : une carte par affaire, ses documents en éventail. */
+/** Page « Projets » (accueil) : affaires en cartes, puis les OF en table ou en galerie. */
 export default function Projets({ onImporter }) {
   const [recherche, setRecherche] = useState('');
   const [donnees, setDonnees] = useState(null);
   const [erreur, setErreur] = useState(null);
   const [charge, setCharge] = useState(true);
-  const [ouverte, setOuverte] = useState(null); // affaire dépliée
-  const { occupe, telechargerDoc } = useTelechargement();
+  const [vue, setVue] = useState(() => localStorage.getItem('somachame-vue-projets') || 'table');
 
   const charger = useCallback(async (q) => {
     setCharge(true);
@@ -79,35 +54,19 @@ export default function Projets({ onImporter }) {
     return () => clearTimeout(t);
   }, [recherche, charger]);
 
-  const groupes = useMemo(() => {
-    const g = new Map();
-    for (const p of donnees?.projets ?? []) {
-      if (!g.has(p.code_affaire)) g.set(p.code_affaire, []);
-      g.get(p.code_affaire).push(p);
-    }
-    return [...g.entries()];
-  }, [donnees]);
+  useEffect(() => localStorage.setItem('somachame-vue-projets', vue), [vue]);
+
+  const projets = donnees?.projets ?? [];
+  const visibles = projets;
+  const afficherEtat = donnees?.base === 'poste' && !!donnees?.synchro?.active;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Projets</h1>
-          <p className="text-sm text-muted-foreground">
-            Cliquez sur un document pour le télécharger ; dépliez une affaire pour voir tous ses OF.
-          </p>
-        </div>
-        <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
-          <div className="relative flex-1 sm:w-60">
-            <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={recherche}
-              onChange={(e) => setRecherche(e.target.value)}
-              placeholder="Rechercher…"
-              className="h-9 pl-8"
-            />
-          </div>
-        </div>
+    <div className="space-y-8">
+      <div className="space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight">Projets</h1>
+        <p className="text-sm text-muted-foreground">
+          Chaque OF converti est enregistré avec son fichier et ses deux canevas.
+        </p>
       </div>
 
       {erreur ? (
@@ -120,157 +79,100 @@ export default function Projets({ onImporter }) {
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" /> Chargement…
         </div>
-      ) : groupes.length === 0 ? (
-        <Card className="flex flex-col items-center gap-3 py-12 text-center">
-          <div className="flex size-11 items-center justify-center rounded-lg bg-muted">
-            <FileSpreadsheet className="size-5 text-muted-foreground" />
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {recherche ? 'Aucun projet ne correspond à la recherche.' : 'Aucun projet enregistré pour le moment.'}
-          </p>
-          {!recherche && (
-            <Button size="sm" onClick={onImporter}>
-              <Upload /> Importer un OF
-            </Button>
-          )}
-        </Card>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-          {groupes.map(([code, liste]) => (
-            <CarteAffaire
-              key={code}
-              code={code}
-              projets={liste}
-              ouverte={ouverte === code}
-              onBasculer={() => setOuverte((o) => (o === code ? null : code))}
-              occupe={occupe}
-              telechargerDoc={telechargerDoc}
-              onChange={() => charger(recherche)}
+        <>
+          <div className="space-y-4">
+            <BarreOutils
+              vue={vue}
+              setVue={setVue}
+              recherche={recherche}
+              setRecherche={setRecherche}
             />
-          ))}
-        </div>
+
+            {visibles.length === 0 ? (
+              <Card className="flex flex-col items-center gap-3 py-12 text-center">
+                <div className="flex size-11 items-center justify-center rounded-lg bg-muted">
+                  <FileSpreadsheet className="size-5 text-muted-foreground" />
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  {recherche ? 'Aucun projet ne correspond à la recherche.' : 'Aucun projet enregistré pour le moment.'}
+                </p>
+                {!recherche && (
+                  <Button size="sm" onClick={onImporter}>
+                    <Upload /> Importer un OF
+                  </Button>
+                )}
+              </Card>
+            ) : vue === 'galerie' ? (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {visibles.map((p) => (
+                  <CarteProjet key={p.cle} p={p} afficherEtat={afficherEtat} onChange={() => charger(recherche)} />
+                ))}
+              </div>
+            ) : (
+              <TableProjets projets={visibles} afficherEtat={afficherEtat} onChange={() => charger(recherche)} />
+            )}
+          </div>
+        </>
       )}
     </div>
   );
 }
 
-/** Badge « importé par » : avatar aux initiales et nom affiché. */
-function BadgeAuteur({ p, autres = 0, className }) {
-  if (!p.auteur) return null;
-  const nom = p.auteur_nom || p.auteur;
+function BarreOutils({ vue, setVue, recherche, setRecherche }) {
+  const vues = [
+    ['table', 'Table', List],
+    ['galerie', 'Galerie', LayoutGrid],
+  ];
   return (
-    <span
-      className={cn('inline-flex max-w-full items-center gap-1.5 rounded-full border bg-background py-0.5 pl-0.5 pr-2.5 text-xs', className)}
-      title={`Importé par ${nom} (${p.auteur})`}
-    >
-      <Avatar nom={nom} className="size-5 text-[9px]" />
-      <span className="truncate font-medium">{nom}</span>
-      {autres > 0 && <span className="shrink-0 text-muted-foreground">+{autres}</span>}
-    </span>
-  );
-}
-
-/** Mini-feuille d'un document : un clic le télécharge. */
-function Feuille({ p, doc, occupe, onClick, className, style, avecOf }) {
-  const enCours = occupe === `${p.cle}:${doc.quoi}`;
-  const { Icone } = doc;
-  return (
-    <button
-      type="button"
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
-      title={`Télécharger : ${doc.titre} — OF ${p.num_of}`}
-      className={cn(
-        'group/doc flex h-32 w-24 flex-col rounded-lg border bg-background p-2.5 text-left shadow-sm transition-all duration-200 hover:z-10 hover:-translate-y-1.5 hover:border-primary/60 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        className,
-      )}
-      style={style}
-    >
-      <span className="flex items-center justify-between">
-        <Icone className="size-4 text-primary" />
-        {enCours ? (
-          <Loader2 className="size-3.5 animate-spin text-primary" />
-        ) : (
-          <Download className="size-3.5 text-primary opacity-0 transition-opacity group-hover/doc:opacity-100" />
-        )}
-      </span>
-      <span className="mt-2 text-[11px] font-semibold leading-tight">{doc.titre}</span>
-      {avecOf && <span className="mt-0.5 text-[10px] text-muted-foreground">OF {p.num_of}</span>}
-      <span className="mt-auto space-y-1">
-        <span className="block h-1 w-full rounded bg-muted" />
-        <span className="block h-1 w-2/3 rounded bg-muted" />
-      </span>
-    </button>
-  );
-}
-
-function CarteAffaire({ code, projets, ouverte, onBasculer, occupe, telechargerDoc, onChange }) {
-  const client = projets.find((p) => p.client)?.client;
-  const recent = projets[0]; // la liste arrive du plus récent au plus ancien
-  const nbDocs = projets.length * DOCUMENTS.length;
-  const reste = nbDocs - DOCUMENTS.length;
-  const angles = [-6, 0, 6];
-  const autresAuteurs = new Set(projets.map((p) => p.auteur).filter((a) => a && a !== recent.auteur)).size;
-
-  return (
-    <Card className={cn('overflow-hidden transition-colors', ouverte ? 'border-primary/50 lg:col-span-2 2xl:col-span-3' : 'hover:border-primary/40')}>
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={onBasculer}
-        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onBasculer())}
-        aria-expanded={ouverte}
-        className="relative flex h-52 cursor-pointer items-stretch focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 py-6 pl-7 pr-2">
-          <Briefcase className="mb-2 size-6 text-primary" strokeWidth={1.75} />
-          <span className="whitespace-nowrap text-xl font-medium tracking-tight">Affaire {code}</span>
-          <span className="truncate text-sm text-muted-foreground">
-            {nbDocs} documents · {projets.length} OF{client ? ` · ${client}` : ''}
-          </span>
-          <span className="truncate text-xs text-muted-foreground">
-            Dernier : OF {recent.num_of} — {dateCourte(recent.modifie_le)}
-          </span>
-          <BadgeAuteur p={recent} autres={autresAuteurs} className="mt-2 self-start" />
-        </div>
-
-        {/* Les trois documents de l'OF le plus récent, en éventail. */}
-        <div className="relative mr-8 w-[13.5rem] shrink-0">
-          {DOCUMENTS.map((doc, i) => (
-            <Feuille
-              key={doc.quoi}
-              p={recent}
-              doc={doc}
-              avecOf
-              occupe={occupe}
-              onClick={() => telechargerDoc(recent, doc.quoi)}
-              className="absolute top-9"
-              style={{ left: `${i * 4.6}rem`, rotate: `${angles[i]}deg` }}
-            />
-          ))}
-          {reste > 0 && <span className="absolute -right-3 bottom-3 text-sm font-medium">+ {reste}</span>}
-        </div>
-
-        <ChevronDown
-          className={cn('absolute right-4 top-4 size-5 text-muted-foreground transition-transform', ouverte && 'rotate-180 text-primary')}
-        />
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex rounded-md border p-0.5" role="group" aria-label="Affichage">
+        {vues.map(([id, libelle, Icone]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setVue(id)}
+            aria-pressed={vue === id}
+            className={cn(
+              'flex h-7 items-center gap-1.5 rounded px-2.5 text-sm text-muted-foreground transition-colors hover:text-foreground',
+              vue === id && 'bg-muted font-medium text-foreground',
+            )}
+          >
+            <Icone className="size-3.5" /> {libelle}
+          </button>
+        ))}
       </div>
 
-      {ouverte && (
-        <div className="divide-y border-t bg-muted/20">
-          {projets.map((p) => (
-            <LigneOf key={p.cle} p={p} occupe={occupe} telechargerDoc={telechargerDoc} onChange={onChange} />
-          ))}
-        </div>
-      )}
-    </Card>
+      <div className="relative ml-auto w-full sm:w-60">
+        <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={recherche}
+          onChange={(e) => setRecherche(e.target.value)}
+          placeholder="Rechercher…"
+          className="h-8 pl-8"
+        />
+      </div>
+    </div>
   );
 }
 
-/** Dans une affaire dépliée : un OF et ses trois documents. */
-function LigneOf({ p, occupe, telechargerDoc, onChange }) {
+/** Téléchargement des fichiers d'un projet et suppression. */
+function useActions(p, onChange) {
+  const [occupe, setOccupe] = useState('');
+
+  async function recuperer(quoi) {
+    setOccupe(quoi);
+    try {
+      const f = await fichierProjet(p.cle, quoi);
+      const chemin = await telecharger(f.contenu, f.nom);
+      if (estBureau && chemin) toast.success('Fichier enregistré', { description: chemin });
+    } catch (e) {
+      toast.error('Téléchargement impossible', { description: e.message });
+    } finally {
+      setOccupe('');
+    }
+  }
+
   async function supprimer() {
     if (!window.confirm(`Supprimer le projet OF ${p.num_of} (affaire ${p.code_affaire}) ?`)) return;
     try {
@@ -282,39 +184,165 @@ function LigneOf({ p, occupe, telechargerDoc, onChange }) {
     }
   }
 
+  return { occupe, recuperer, supprimer };
+}
+
+function BoutonsFichiers({ occupe, recuperer, compact }) {
+  return FICHIERS.map(([quoi, libelle]) => (
+    <Button
+      key={quoi}
+      size="sm"
+      variant="outline"
+      className={cn(compact && 'h-auto min-w-0 flex-col gap-1 px-1 py-2 text-[11px]')}
+      onClick={() => recuperer(quoi)}
+      disabled={!!occupe}
+      title={`Télécharger : ${libelle}`}
+    >
+      {occupe === quoi ? <Loader2 className="animate-spin text-primary" /> : <FileSpreadsheet className="text-primary" />}
+      <span className="truncate">{compact && quoi === 'nomenclature' ? 'Nomencl.' : libelle}</span>
+    </Button>
+  ));
+}
+
+function BoutonSupprimer({ p, supprimer }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-4 px-7 py-5">
-      <div className="min-w-48 flex-1">
-        <p className="font-semibold">
-          OF {p.num_of}
-          {p.revision !== '' && p.revision != null && (
-            <span className="ml-1.5 text-xs font-normal text-muted-foreground">rév. {p.revision}</span>
-          )}
-        </p>
-        <p className="truncate text-sm text-muted-foreground" title={p.designation}>
-          {p.designation || 'Sans désignation'}
-        </p>
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <BadgeAuteur p={p} />
-          <span>{dateCourte(p.modifie_le)}</span>
-          {p.en_attente && <span className="text-warning">· en attente d'envoi</span>}
-        </div>
-      </div>
-      <div className="flex items-center gap-3">
-        {DOCUMENTS.map((doc) => (
-          <Feuille key={doc.quoi} p={p} doc={doc} occupe={occupe} onClick={() => telechargerDoc(p, doc.quoi)} className="h-28 w-28" />
-        ))}
-        <Button
-          size="icon"
-          variant="ghost"
-          className="ml-1 size-8 text-muted-foreground hover:text-destructive"
-          onClick={supprimer}
-          title="Supprimer le projet"
-          aria-label={`Supprimer le projet OF ${p.num_of}`}
-        >
-          <Trash2 />
-        </Button>
-      </div>
+    <Button
+      size="icon"
+      variant="ghost"
+      className="size-8 text-muted-foreground hover:text-destructive"
+      onClick={supprimer}
+      title="Supprimer le projet"
+      aria-label={`Supprimer le projet OF ${p.num_of}`}
+    >
+      <Trash2 />
+    </Button>
+  );
+}
+
+function Etat({ p }) {
+  return p.en_attente ? (
+    <Badge variant="outline" className="border-transparent bg-warning/15 font-normal text-warning">En attente</Badge>
+  ) : (
+    <Badge variant="outline" className="border-transparent bg-primary/10 font-normal text-primary">Synchronisé</Badge>
+  );
+}
+
+function Titre({ p }) {
+  return (
+    <>
+      <p className="font-semibold">
+        OF {p.num_of}
+        {p.revision !== '' && p.revision != null && (
+          <span className="ml-1.5 text-xs font-normal text-muted-foreground">rév. {p.revision}</span>
+        )}
+      </p>
+      <p className="truncate text-sm text-muted-foreground" title={p.designation}>
+        {p.designation || 'Sans désignation'}
+      </p>
+    </>
+  );
+}
+
+/** Badge « importé par » : avatar aux initiales et nom affiché. */
+function BadgeAuteur({ p }) {
+  if (!p.auteur) return <span className="text-muted-foreground">—</span>;
+  const nom = p.auteur_nom || p.auteur;
+  return (
+    <span
+      className="inline-flex max-w-full items-center gap-1.5 rounded-full border bg-background py-0.5 pl-0.5 pr-2.5 text-xs"
+      title={`Importé par ${nom} (${p.auteur})`}
+    >
+      <Avatar nom={nom} className="size-5 text-[9px]" />
+      <span className="truncate font-medium text-foreground">{nom}</span>
+    </span>
+  );
+}
+
+function TableProjets({ projets, afficherEtat, onChange }) {
+  return (
+    <div className="overflow-x-auto rounded-xl border">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/50 text-left text-xs uppercase tracking-wider text-muted-foreground">
+          <tr>
+            <th className="px-5 py-3 font-medium">Document</th>
+            <th className="px-4 py-3 font-medium">Affaire</th>
+            <th className="px-4 py-3 font-medium">Date</th>
+            <th className="px-4 py-3 font-medium">Importé par</th>
+            {afficherEtat && <th className="px-4 py-3 font-medium">État</th>}
+            <th className="px-5 py-3 text-right font-medium">Fichiers</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {projets.map((p) => (
+            <LigneProjet key={p.cle} p={p} afficherEtat={afficherEtat} onChange={onChange} />
+          ))}
+        </tbody>
+      </table>
     </div>
+  );
+}
+
+function LigneProjet({ p, afficherEtat, onChange }) {
+  const { occupe, recuperer, supprimer } = useActions(p, onChange);
+  return (
+    <tr className="transition-colors hover:bg-muted/30">
+      <td className="px-5 py-3">
+        <div className="flex items-center gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+            <FileSpreadsheet className="size-5 text-primary" />
+          </div>
+          <div className="min-w-0 max-w-72">
+            <Titre p={p} />
+          </div>
+        </div>
+      </td>
+      <td className="px-4 py-3">
+        <p className="font-medium">{p.code_affaire}</p>
+        {p.client && <p className="max-w-40 truncate text-xs text-muted-foreground">{p.client}</p>}
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{dateCourte(p.modifie_le)}</td>
+      <td className="px-4 py-3">
+        <BadgeAuteur p={p} />
+      </td>
+      {afficherEtat && (
+        <td className="px-4 py-3">
+          <Etat p={p} />
+        </td>
+      )}
+      <td className="px-5 py-3">
+        <div className="flex items-center justify-end gap-1.5">
+          <BoutonsFichiers occupe={occupe} recuperer={recuperer} />
+          <BoutonSupprimer p={p} supprimer={supprimer} />
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+function CarteProjet({ p, afficherEtat, onChange }) {
+  const { occupe, recuperer, supprimer } = useActions(p, onChange);
+  return (
+    <Card className="flex flex-col gap-3 p-5 transition-colors hover:border-primary/40">
+      <div className="flex items-start justify-between">
+        <div className="flex size-10 items-center justify-center rounded-lg bg-primary/10">
+          <FileSpreadsheet className="size-5 text-primary" />
+        </div>
+        <BoutonSupprimer p={p} supprimer={supprimer} />
+      </div>
+      <div className="min-w-0">
+        <Titre p={p} />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant="secondary" className="font-normal">Affaire {p.code_affaire}</Badge>
+        {afficherEtat && <Etat p={p} />}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <BadgeAuteur p={p} />
+        <span>{dateCourte(p.modifie_le)}</span>
+      </div>
+      <div className="mt-auto grid grid-cols-3 gap-1.5 border-t pt-3">
+        <BoutonsFichiers occupe={occupe} recuperer={recuperer} compact />
+      </div>
+    </Card>
   );
 }
