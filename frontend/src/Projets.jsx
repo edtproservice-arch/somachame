@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  CalendarDays,
   FileSpreadsheet,
   FilterX,
   LayoutGrid,
@@ -56,6 +57,42 @@ const TRIS = {
 
 const auteurDe = (p) => p.auteur_nom || p.auteur || '';
 
+/** Périodes du filtre par date (date d'enregistrement de l'OF). */
+const PERIODES = {
+  [TOUS]: 'Toutes les dates',
+  jour: "Aujourd'hui",
+  '7j': '7 derniers jours',
+  '30j': '30 derniers jours',
+  mois: 'Ce mois-ci',
+  annee: 'Cette année',
+  libre: 'Entre deux dates…',
+};
+
+/** [début, fin[ de la période, en dates locales ; null = pas de borne. */
+function bornesPeriode(periode, du, au) {
+  const maintenant = new Date();
+  const jour = new Date(maintenant.getFullYear(), maintenant.getMonth(), maintenant.getDate());
+  const decale = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  switch (periode) {
+    case 'jour':
+      return [jour, null];
+    case '7j':
+      return [decale(jour, -6), null];
+    case '30j':
+      return [decale(jour, -29), null];
+    case 'mois':
+      return [new Date(jour.getFullYear(), jour.getMonth(), 1), null];
+    case 'annee':
+      return [new Date(jour.getFullYear(), 0, 1), null];
+    case 'libre': {
+      const local = (v) => (v ? new Date(`${v}T00:00:00`) : null);
+      return [local(du), au ? decale(local(au), 1) : null];
+    }
+    default:
+      return [null, null];
+  }
+}
+
 /** Page « Projets » (accueil) : les OF convertis, en table ou en galerie. */
 export default function Projets({ onImporter }) {
   const [recherche, setRecherche] = useState('');
@@ -66,6 +103,9 @@ export default function Projets({ onImporter }) {
   const [filtreAffaire, setFiltreAffaire] = useState(TOUS);
   const [filtreAuteur, setFiltreAuteur] = useState(TOUS);
   const [tri, setTri] = useState({ cle: 'date', sens: 'desc' });
+  const [periode, setPeriode] = useState(TOUS);
+  const [du, setDu] = useState('');
+  const [au, setAu] = useState('');
   const [aSupprimer, setASupprimer] = useState(null);
 
   const charger = useCallback(async (q) => {
@@ -94,7 +134,13 @@ export default function Projets({ onImporter }) {
   const visibles = useMemo(() => {
     const { valeur } = TRIS[tri.cle];
     const signe = tri.sens === 'asc' ? 1 : -1;
+    const [debut, fin] = bornesPeriode(periode, du, au);
     return projets
+      .filter((p) => {
+        if (!debut && !fin) return true;
+        const d = p.modifie_le ? new Date(p.modifie_le) : null;
+        return d && (!debut || d >= debut) && (!fin || d < fin);
+      })
       .filter((p) => filtreAffaire === TOUS || p.code_affaire === filtreAffaire)
       .filter((p) => filtreAuteur === TOUS || auteurDe(p) === filtreAuteur)
       .sort((a, b) => {
@@ -102,9 +148,17 @@ export default function Projets({ onImporter }) {
         const y = valeur(b);
         return (x < y ? -1 : x > y ? 1 : 0) * signe;
       });
-  }, [projets, filtreAffaire, filtreAuteur, tri]);
+  }, [projets, filtreAffaire, filtreAuteur, tri, periode, du, au]);
 
-  const filtresActifs = filtreAffaire !== TOUS || filtreAuteur !== TOUS;
+  const filtresActifs = filtreAffaire !== TOUS || filtreAuteur !== TOUS || periode !== TOUS;
+
+  function effacerFiltres() {
+    setFiltreAffaire(TOUS);
+    setFiltreAuteur(TOUS);
+    setPeriode(TOUS);
+    setDu('');
+    setAu('');
+  }
   const afficherEtat = donnees?.base === 'poste' && !!donnees?.synchro?.active;
 
   function trierPar(cle) {
@@ -153,6 +207,28 @@ export default function Projets({ onImporter }) {
           <div className="flex flex-wrap items-center gap-2">
             <Filtre libelle="Affaire" valeur={filtreAffaire} onChange={setFiltreAffaire} options={affaires} tous="Toutes les affaires" />
             <Filtre libelle="Importé par" valeur={filtreAuteur} onChange={setFiltreAuteur} options={auteurs} tous="Tout le monde" />
+            <Select value={periode} onValueChange={setPeriode}>
+              <SelectTrigger
+                className={cn('h-8 w-auto gap-2 text-sm', periode !== TOUS && 'border-primary/50 bg-primary/5')}
+                aria-label="Date"
+              >
+                <CalendarDays className="size-3.5 text-muted-foreground" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(PERIODES).map(([v, libelle]) => (
+                  <SelectItem key={v} value={v}>{libelle}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {periode === 'libre' && (
+              <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                <span>du</span>
+                <Input type="date" value={du} max={au || undefined} onChange={(e) => setDu(e.target.value)} className="h-8 w-36" aria-label="Du" />
+                <span>au</span>
+                <Input type="date" value={au} min={du || undefined} onChange={(e) => setAu(e.target.value)} className="h-8 w-36" aria-label="Au" />
+              </div>
+            )}
             <Select value={`${tri.cle}:${tri.sens}`} onValueChange={(v) => { const [cle, sens] = v.split(':'); setTri({ cle, sens }); }}>
               <SelectTrigger className="h-8 w-auto gap-2 text-sm" aria-label="Trier">
                 <ArrowUpDown className="size-3.5 text-muted-foreground" />
@@ -170,7 +246,7 @@ export default function Projets({ onImporter }) {
               </SelectContent>
             </Select>
             {filtresActifs && (
-              <Button size="sm" variant="ghost" className="h-8 text-muted-foreground" onClick={() => { setFiltreAffaire(TOUS); setFiltreAuteur(TOUS); }}>
+              <Button size="sm" variant="ghost" className="h-8 text-muted-foreground" onClick={effacerFiltres}>
                 <FilterX /> Effacer les filtres
               </Button>
             )}

@@ -161,7 +161,7 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
   return (
     <div className="min-h-screen bg-background">
       <Toaster position="top-right" />
-      <header className="border-b">
+      <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-6">
           {/* Logo 530 × 147 : toujours une hauteur avec w-auto, jamais une largeur imposée. */}
           <img src="/logo_somachame.png" alt="SOMACHAME" className="h-8 w-auto" />
