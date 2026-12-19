@@ -7,9 +7,11 @@ import {
   CalendarDays,
   FileSpreadsheet,
   FilterX,
+  KeyRound,
   LayoutGrid,
   List,
   Loader2,
+  RotateCcw,
   Search,
   Trash2,
   Upload,
@@ -33,7 +35,16 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { estBureau, exporterListeProjets, fichierProjet, listerProjets, supprimerProjet, telecharger } from '@/lib/api';
+import {
+  ajouterReference,
+  estBureau,
+  exporterListeProjets,
+  fichierProjet,
+  listerProjets,
+  regenererProjet,
+  supprimerProjet,
+  telecharger,
+} from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 const dateCourte = (iso) =>
@@ -56,6 +67,14 @@ const TRIS = {
 };
 
 const auteurDe = (p) => p.auteur_nom || p.auteur || '';
+
+/** État des références REF d'un OF (calculé par le serveur). */
+const ETATS_REFS = {
+  [TOUS]: 'Tous les états',
+  complet: 'Complets',
+  incomplet: 'REF manquantes',
+  a_regenerer: 'À régénérer',
+};
 
 /** Périodes du filtre par date (date d'enregistrement de l'OF). */
 const PERIODES = {
@@ -107,6 +126,8 @@ export default function Projets({ onImporter }) {
   const [du, setDu] = useState('');
   const [au, setAu] = useState('');
   const [aSupprimer, setASupprimer] = useState(null);
+  const [aCompleter, setACompleter] = useState(null);
+  const [filtreEtat, setFiltreEtat] = useState(TOUS);
 
   const charger = useCallback(async (q) => {
     setCharge(true);
@@ -143,18 +164,21 @@ export default function Projets({ onImporter }) {
       })
       .filter((p) => filtreAffaire === TOUS || p.code_affaire === filtreAffaire)
       .filter((p) => filtreAuteur === TOUS || auteurDe(p) === filtreAuteur)
+      .filter((p) => filtreEtat === TOUS || p.etat_refs === filtreEtat)
       .sort((a, b) => {
         const x = valeur(a);
         const y = valeur(b);
         return (x < y ? -1 : x > y ? 1 : 0) * signe;
       });
-  }, [projets, filtreAffaire, filtreAuteur, tri, periode, du, au]);
+  }, [projets, filtreAffaire, filtreAuteur, filtreEtat, tri, periode, du, au]);
 
-  const filtresActifs = filtreAffaire !== TOUS || filtreAuteur !== TOUS || periode !== TOUS;
+  const filtresActifs = filtreAffaire !== TOUS || filtreAuteur !== TOUS || periode !== TOUS || filtreEtat !== TOUS;
+  const nbIncomplets = projets.filter((p) => p.etat_refs && p.etat_refs !== 'complet').length;
 
   function effacerFiltres() {
     setFiltreAffaire(TOUS);
     setFiltreAuteur(TOUS);
+    setFiltreEtat(TOUS);
     setPeriode(TOUS);
     setDu('');
     setAu('');
@@ -196,6 +220,17 @@ export default function Projets({ onImporter }) {
         </div>
       ) : (
         <div className="space-y-4">
+          {nbIncomplets > 0 && filtreEtat === TOUS && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning/5 px-4 py-2.5 text-sm">
+              <KeyRound className="size-4 text-warning" />
+              <span>
+                {nbIncomplets} OF {nbIncomplets > 1 ? 'ont' : 'a'} des références REF manquantes ou à régénérer.
+              </span>
+              <Button size="sm" variant="link" className="h-auto p-0" onClick={() => setFiltreEtat('incomplet')}>
+                Afficher les OF incomplets
+              </Button>
+            </div>
+          )}
           <BarreOutils
             vue={vue}
             setVue={setVue}
@@ -207,6 +242,20 @@ export default function Projets({ onImporter }) {
           <div className="flex flex-wrap items-center gap-2">
             <Filtre libelle="Affaire" valeur={filtreAffaire} onChange={setFiltreAffaire} options={affaires} tous="Toutes les affaires" />
             <Filtre libelle="Importé par" valeur={filtreAuteur} onChange={setFiltreAuteur} options={auteurs} tous="Tout le monde" />
+            <Select value={filtreEtat} onValueChange={setFiltreEtat}>
+              <SelectTrigger
+                className={cn('h-8 w-auto gap-2 text-sm', filtreEtat !== TOUS && 'border-primary/50 bg-primary/5')}
+                aria-label="État des références"
+              >
+                <KeyRound className="size-3.5 text-muted-foreground" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(ETATS_REFS).map(([v, libelle]) => (
+                  <SelectItem key={v} value={v}>{libelle}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Select value={periode} onValueChange={setPeriode}>
               <SelectTrigger
                 className={cn('h-8 w-auto gap-2 text-sm', periode !== TOUS && 'border-primary/50 bg-primary/5')}
@@ -272,13 +321,24 @@ export default function Projets({ onImporter }) {
           ) : vue === 'galerie' ? (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {visibles.map((p) => (
-                <CarteProjet key={p.cle} p={p} afficherEtat={afficherEtat} onSupprimer={() => setASupprimer(p)} />
+                <CarteProjet key={p.cle} p={p} afficherEtat={afficherEtat} onSupprimer={() => setASupprimer(p)} onCompleter={() => setACompleter(p)} />
               ))}
             </div>
           ) : (
-            <TableProjets projets={visibles} afficherEtat={afficherEtat} tri={tri} trierPar={trierPar} onSupprimer={setASupprimer} />
+            <TableProjets projets={visibles} afficherEtat={afficherEtat} tri={tri} trierPar={trierPar} onSupprimer={setASupprimer} onCompleter={setACompleter} />
           )}
         </div>
+      )}
+
+      {aCompleter && (
+        <CompleterRefs
+          p={aCompleter}
+          onFermer={() => setACompleter(null)}
+          onFini={() => {
+            setACompleter(null);
+            charger(recherche);
+          }}
+        />
       )}
 
       <AlertDialog open={!!aSupprimer} onOpenChange={(o) => !o && setASupprimer(null)}>
@@ -482,7 +542,7 @@ function EnTeteTri({ cle, tri, trierPar, children, className }) {
   );
 }
 
-function TableProjets({ projets, afficherEtat, tri, trierPar, onSupprimer }) {
+function TableProjets({ projets, afficherEtat, tri, trierPar, onSupprimer, onCompleter }) {
   return (
     <div className="overflow-x-auto rounded-xl border">
       <table className="w-full text-sm">
@@ -498,7 +558,7 @@ function TableProjets({ projets, afficherEtat, tri, trierPar, onSupprimer }) {
         </thead>
         <tbody className="divide-y">
           {projets.map((p) => (
-            <LigneProjet key={p.cle} p={p} afficherEtat={afficherEtat} onSupprimer={() => onSupprimer(p)} />
+            <LigneProjet key={p.cle} p={p} afficherEtat={afficherEtat} onSupprimer={() => onSupprimer(p)} onCompleter={() => onCompleter(p)} />
           ))}
         </tbody>
       </table>
@@ -506,7 +566,7 @@ function TableProjets({ projets, afficherEtat, tri, trierPar, onSupprimer }) {
   );
 }
 
-function LigneProjet({ p, afficherEtat, onSupprimer }) {
+function LigneProjet({ p, afficherEtat, onSupprimer, onCompleter }) {
   const { occupe, recuperer } = useTelechargement(p);
   return (
     <tr className="transition-colors hover:bg-muted/30">
@@ -517,6 +577,7 @@ function LigneProjet({ p, afficherEtat, onSupprimer }) {
           </div>
           <div className="min-w-0 max-w-72">
             <Titre p={p} />
+            <EtatRefs p={p} onCompleter={onCompleter} />
           </div>
         </div>
       </td>
@@ -543,7 +604,7 @@ function LigneProjet({ p, afficherEtat, onSupprimer }) {
   );
 }
 
-function CarteProjet({ p, afficherEtat, onSupprimer }) {
+function CarteProjet({ p, afficherEtat, onSupprimer, onCompleter }) {
   const { occupe, recuperer } = useTelechargement(p);
   return (
     <Card className="flex flex-col gap-3 p-5 transition-colors hover:border-foreground/20">
@@ -555,6 +616,7 @@ function CarteProjet({ p, afficherEtat, onSupprimer }) {
       </div>
       <div className="min-w-0">
         <Titre p={p} />
+        <EtatRefs p={p} onCompleter={onCompleter} />
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge variant="secondary" className="font-normal">Affaire {p.code_affaire}</Badge>
@@ -568,5 +630,117 @@ function CarteProjet({ p, afficherEtat, onSupprimer }) {
         <BoutonsFichiers occupe={occupe} recuperer={recuperer} compact />
       </div>
     </Card>
+  );
+}
+
+/** Pastille « REF manquantes » / « À régénérer » sous le titre d'un OF incomplet. */
+function EtatRefs({ p, onCompleter }) {
+  if (!p.etat_refs || p.etat_refs === 'complet' || !p.refs_manquantes?.length) return null;
+  const manque = p.refs_manquantes.filter((m) => !m.ref);
+  const aRegenerer = p.etat_refs === 'a_regenerer';
+  return (
+    <button
+      type="button"
+      onClick={onCompleter}
+      title={p.refs_manquantes.map((m) => `${m.profil}${m.ref ? ` → ${m.ref}` : ' : sans référence'}`).join('\n')}
+      className={cn(
+        'mt-1 inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-colors',
+        aRegenerer
+          ? 'border-primary/30 bg-primary/5 text-primary hover:bg-primary/10'
+          : 'border-warning/40 bg-warning/10 text-warning hover:bg-warning/15',
+      )}
+    >
+      {aRegenerer ? <RotateCcw className="size-3 shrink-0" /> : <KeyRound className="size-3 shrink-0" />}
+      <span className="truncate">
+        {aRegenerer
+          ? 'REF complétées · à régénérer'
+          : `${manque.length} REF manquante${manque.length > 1 ? 's' : ''} : ${manque.map((m) => m.profil).join(', ')}`}
+      </span>
+    </button>
+  );
+}
+
+/** Fenêtre « Références de l'OF » : saisie, enregistrement dans REF, régénération. */
+function CompleterRefs({ p, onFermer, onFini }) {
+  const [valeurs, setValeurs] = useState({});
+  const [enCours, setEnCours] = useState(false);
+  const manque = p.refs_manquantes.filter((m) => !m.ref);
+  const pret = manque.every((m) => (valeurs[m.profil] || '').trim());
+
+  async function valider(e) {
+    e.preventDefault();
+    setEnCours(true);
+    try {
+      for (const m of manque) {
+        await ajouterReference({ profil: m.profil, ref: valeurs[m.profil].trim(), nuance: m.nuances?.[0] || '' });
+      }
+      const r = await regenererProjet(p.cle);
+      if (r.refs_manquantes.length)
+        toast.warning(`OF ${p.num_of} régénéré`, { description: `Toujours manquant : ${r.refs_manquantes.join(', ')}` });
+      else toast.success(`OF ${p.num_of} complet`, { description: 'Références enregistrées dans REF et canevas régénérés.' });
+      onFini();
+    } catch (err) {
+      toast.error('Impossible de compléter', { description: err.message });
+      setEnCours(false);
+    }
+  }
+
+  return (
+    <AlertDialog open onOpenChange={(o) => !o && !enCours && onFermer()}>
+      <AlertDialogContent>
+        <form onSubmit={valider} className="space-y-4">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Références de l'OF {p.num_of}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {manque.length
+                ? 'Saisissez la référence article des profils absents de REF. Elles sont enregistrées dans les références REF (pour tous les OF), puis les canevas de cet OF sont régénérés.'
+                : 'Tous les profils ont maintenant une référence : régénérez les canevas pour les utiliser.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-2.5">
+            {p.refs_manquantes.map((m) => (
+              <div key={m.profil} className="grid grid-cols-[minmax(0,9rem)_1fr] items-center gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{m.profil}</p>
+                  {(m.nuances?.length > 0 || m.reperes?.length > 0) && (
+                    <p className="truncate text-xs text-muted-foreground">
+                      {[
+                        m.nuances?.join(', '),
+                        m.reperes?.length ? `${m.reperes.length} repère${m.reperes.length > 1 ? 's' : ''}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  )}
+                </div>
+                {m.ref ? (
+                  <p className="text-sm text-muted-foreground">
+                    <span className="font-mono text-foreground">{m.ref}</span> · déjà dans REF
+                  </p>
+                ) : (
+                  <Input
+                    value={valeurs[m.profil] ?? ''}
+                    onChange={(e) => setValeurs((v) => ({ ...v, [m.profil]: e.target.value }))}
+                    placeholder="Référence article"
+                    aria-label={`Référence REF pour ${m.profil}`}
+                    disabled={enCours}
+                    className="h-8"
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel type="button" disabled={enCours}>
+              Annuler
+            </AlertDialogCancel>
+            <Button type="submit" disabled={enCours || !pret}>
+              {enCours ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+              {manque.length ? 'Enregistrer et régénérer' : 'Régénérer'}
+            </Button>
+          </AlertDialogFooter>
+        </form>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

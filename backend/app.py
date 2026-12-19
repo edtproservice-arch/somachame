@@ -298,8 +298,50 @@ def lister_projets(q: str = "", _: dict = Depends(utilisateur)):
     return {
         "base": STOCKAGE.type,
         "synchro": SYNCHRO.resume() if SYNCHRO else None,
-        "projets": _avec_noms(STOCKAGE.lister(q)),
+        "projets": _etat_refs(_avec_noms(STOCKAGE.lister(q))),
     }
+
+
+def _etat_refs(liste: list[dict]) -> list[dict]:
+    """État des références REF de chaque OF.
+
+    complet      : aucun profil absent de REF à la conversion ;
+    a_regenerer  : des profils manquaient, ils ont tous une référence depuis
+                   (page Références ou canevas) : régénérer l'OF ;
+    incomplet    : il reste des profils sans référence.
+    """
+    try:
+        dispo = {_norm(a.designation): a.ref for a in references_ajoutees()}
+    except Exception:  # noqa: BLE001
+        dispo = {}
+    for p in liste:
+        for m in p["refs_manquantes"]:
+            ref = dispo.get(_norm(m["profil"]))
+            if not ref:
+                du_canevas = _profil_du_canevas(m["profil"])
+                ref = du_canevas.ref if du_canevas else None
+            m["ref"] = ref
+        manque = [m for m in p["refs_manquantes"] if not m["ref"]]
+        p["etat_refs"] = "complet" if not p["refs_manquantes"] else "incomplet" if manque else "a_regenerer"
+    return liste
+
+
+@app.post("/api/projets/{cle}/regenerer")
+def regenerer(cle: str, _: dict = Depends(utilisateur)):
+    """Refait la conversion d'un OF enregistré avec les références disponibles maintenant."""
+    projet = next((p for p in STOCKAGE.lister() if p["cle"] == cle), None)
+    of = STOCKAGE.fichier(cle, "of")
+    if not projet or not of:
+        raise HTTPException(404, "Projet introuvable.")
+    try:
+        r = traiter(of[1], projet["code_affaire"], projet["num_of"], refs=REFERENTIEL,
+                    refs_manuelles=projet["refs_manuelles"], ajoutees=references_ajoutees())
+    except ErreurOF as e:
+        raise HTTPException(422, str(e)) from e
+    STOCKAGE.enregistrer(r, of[0], of[1], projet["refs_manuelles"], poste=projet["poste"], auteur=projet["auteur"])
+    if SYNCHRO:
+        SYNCHRO.reveiller()
+    return {"cle": cle, "refs_manquantes": [m["profil"] for m in r.manquants]}
 
 
 def _avec_noms(liste: list[dict]) -> list[dict]:

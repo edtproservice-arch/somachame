@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import os
 import socket
 import sys
@@ -52,6 +53,7 @@ projets = Table(
     Column("refs_manuelles", Text),   # JSON {profil: référence}
     Column("compte", Text),           # JSON {produit: {...}, nomenclature: {...}}
     Column("alertes", Text),          # JSON [str]
+    Column("refs_manquantes", Text),  # JSON [{profil, nuances, reperes}] : profils absents de REF
     Column("synchronise_le", String(32)),  # poste seulement : `modifie_le` envoyé en ligne
 )
 
@@ -89,6 +91,18 @@ FICHIERS = {
 }
 META = [c.name for c in projets.columns if not c.name.endswith("_xlsx")]
 ECHANGE = [c.name for c in projets.columns if c.name != "synchronise_le"]
+
+
+def _manquantes(l: dict) -> list[dict]:
+    """Profils absents de REF d'un projet ; déduits des alertes pour les anciens projets."""
+    if l.get("refs_manquantes"):
+        return json.loads(l["refs_manquantes"])
+    profils = []
+    for a in l["alertes"]:
+        m = re.match(r"^Profil « (.+) » absent du référentiel REF", a)
+        if m:
+            profils.append({"profil": m.group(1), "nuances": [], "reperes": []})
+    return profils
 
 
 def maintenant() -> str:
@@ -178,6 +192,8 @@ class Stockage:
             "refs_manuelles": json.dumps(refs_manuelles or {}, ensure_ascii=False),
             "compte": json.dumps({"produit": r.compte_produit, "nomenclature": r.compte_nomenclature}),
             "alertes": json.dumps(r.alertes, ensure_ascii=False),
+            "refs_manquantes": json.dumps(
+                [{k: m[k] for k in ("profil", "nuances", "reperes")} for m in r.manquants], ensure_ascii=False),
         }
         with self.engine.begin() as c:
             existe = c.execute(select(projets.c.cree_le).where(projets.c.cle == cle)).first()
@@ -199,6 +215,7 @@ class Stockage:
             l["compte"] = json.loads(l["compte"] or "{}")
             l["alertes"] = json.loads(l["alertes"] or "[]")
             l["refs_manuelles"] = json.loads(l["refs_manuelles"] or "{}")
+            l["refs_manquantes"] = _manquantes(l)
             l["en_attente"] = not self.en_ligne and (l["synchronise_le"] or "") < l["modifie_le"]
         return lignes
 

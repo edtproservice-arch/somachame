@@ -5,6 +5,7 @@ De vrais serveurs (sous-processus uvicorn) jouent le site en ligne
 """
 
 import openpyxl
+import io
 import json
 import os
 import socket
@@ -320,3 +321,37 @@ def test_gestion_references(tmp_path, site):
     assert appel(site + "/api/references", jeton=j) == []
     sy.passage()
     assert poste.references() == [] and poste.references(tous=True)[0]["supprime"] == 1
+
+
+def test_of_incomplet_puis_complete(site):
+    """Un OF converti avec un profil absent de REF est « incomplet » ; une fois la
+    référence ajoutée il passe « à régénérer », puis « complet » après régénération."""
+    of241 = Path("C:/Users/PC/Downloads/OF 241-EMB ( Modification Mezzanine-Phase-1) REV00.xlsx")
+    if not of241.exists():
+        pytest.skip("OF 241 absent")
+    j = _jeton(site)
+    limite = "----essai"
+    corps = (f'--{limite}\r\nContent-Disposition: form-data; name="fichier"; filename="of241.xlsx"\r\n'
+             f"Content-Type: application/octet-stream\r\n\r\n").encode() + of241.read_bytes() + f"\r\n--{limite}--\r\n".encode()
+    req = urllib.request.Request(site + "/api/convertir", corps, method="POST", headers={
+        "Content-Type": f"multipart/form-data; boundary={limite}", "Authorization": f"Bearer {j}"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        cle = json.loads(r.read())["projet"]["cle"]
+
+    def projet():
+        return next(p for p in appel(site + "/api/projets", jeton=j)["projets"] if p["cle"] == cle)
+
+    p = projet()
+    assert p["etat_refs"] == "incomplet" and [m["profil"] for m in p["refs_manquantes"]] == ["ROND18"]
+    assert p["refs_manquantes"][0]["nuances"] == ["S235JR"]
+
+    appel(site + "/api/references", "POST", {"profil": "ROND18", "ref": "ROND0018", "nuance": "S235JR"}, j)
+    assert projet()["etat_refs"] == "a_regenerer"
+
+    assert appel(site + f"/api/projets/{cle}/regenerer", "POST", jeton=j)["refs_manquantes"] == []
+    p = projet()
+    assert p["etat_refs"] == "complet" and p["auteur"] == "admin"
+    x = appel(site + f"/api/projets/{cle}/fichier/nomenclature", jeton=j)
+    import base64
+    ws = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x["contenu"])))["DEBITAGE NOMENC"]
+    assert "[ROND0018]" in {row[7] for row in ws.iter_rows(min_row=2, values_only=True)}

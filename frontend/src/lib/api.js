@@ -177,3 +177,6 @@ export const modifierReference = (cle, r) =>
 export const supprimerReference = (cle) =>
   appel(`/api/references/${encodeURIComponent(cle)}`, { method: 'DELETE' });
 export const exporterReferences = () => appel('/api/references/excel');
+/** Refait la conversion d'un OF enregistré avec les références disponibles maintenant. */
+export const regenererProjet = (cle) =>
+  appel(`/api/projets/${encodeURIComponent(cle)}/regenerer`, { method: 'POST' });
