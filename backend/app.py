@@ -69,14 +69,40 @@ app.add_middleware(
 REFERENTIEL = charger_referentiel()  # lu une fois par instance : ~940 lignes
 
 
-def references_ajoutees() -> list[RefArticle]:
-    """Références enregistrées depuis l'application (base), en complément de REF."""
+# Lignes du canevas modifiées depuis l'application : en base, clé « @ » + référence d'origine.
+CANEVAS = "@"
+
+
+def _references_base() -> list[dict]:
     if STOCKAGE is None:
         return []
     try:
-        return [RefArticle(r["ref"], r["designation"] or "", r["nuance"] or "") for r in STOCKAGE.references()]
+        return STOCKAGE.references()
     except Exception:  # noqa: BLE001 — la conversion se fait quand même avec REF seule
         return []
+
+
+def references_ajoutees() -> list[RefArticle]:
+    """Références enregistrées depuis l'application (base), en complément de REF."""
+    return [RefArticle(r["ref"], r["designation"] or "", r["nuance"] or "")
+            for r in _references_base() if not r["cle"].startswith(CANEVAS)]
+
+
+def modifications_canevas() -> dict[str, RefArticle]:
+    """{référence d'origine: article modifié} pour les lignes du canevas modifiées."""
+    return {r["cle"][len(CANEVAS):]: RefArticle(r["ref"], r["designation"] or "", r["nuance"] or "")
+            for r in _references_base() if r["cle"].startswith(CANEVAS)}
+
+
+def referentiel() -> list[RefArticle]:
+    """Feuille REF du canevas, modifications faites dans l'application appliquées."""
+    m = modifications_canevas()
+    return [m.get(r.ref, r) for r in REFERENTIEL]
+
+
+def _traiter(contenu: bytes, code_projet: str, source: str, categorie: str = "", refs_manuelles=None):
+    return traiter(contenu, code_projet, source, categorie, refs=referentiel(), refs_manuelles=refs_manuelles,
+                   ajoutees=references_ajoutees(), modifiees=modifications_canevas())
 
 # Base des projets et des comptes : en ligne (PostgreSQL) ou sur le poste (SQLite).
 _url = url_depuis_environnement()
@@ -241,9 +267,8 @@ async def convertir(
 
     debut = time.perf_counter()
     try:
-        r = traiter(contenu, code_projet, source, categorie, refs=REFERENTIEL,
-                    refs_manuelles={str(k): str(v) for k, v in manuelles.items()},
-                    ajoutees=references_ajoutees())
+        r = _traiter(contenu, code_projet, source, categorie,
+                     refs_manuelles={str(k): str(v) for k, v in manuelles.items()})
     except ErreurOF as e:
         raise HTTPException(422, str(e)) from e
     duree = time.perf_counter() - debut
@@ -340,8 +365,7 @@ def regenerer(cle: str, _: dict = Depends(utilisateur)):
     if not projet or not of:
         raise HTTPException(404, "Projet introuvable.")
     try:
-        r = traiter(of[1], projet["code_affaire"], projet["num_of"], refs=REFERENTIEL,
-                    refs_manuelles=projet["refs_manuelles"], ajoutees=references_ajoutees())
+        r = _traiter(of[1], projet["code_affaire"], projet["num_of"], refs_manuelles=projet["refs_manuelles"])
     except ErreurOF as e:
         raise HTTPException(422, str(e)) from e
     STOCKAGE.enregistrer(r, of[0], of[1], projet["refs_manuelles"], poste=projet["poste"], auteur=projet["auteur"])
@@ -531,19 +555,68 @@ def _synchro() -> Synchro:
 
 @app.get("/api/references")
 def lister_references(tous: bool = False, _: dict = Depends(utilisateur)):
-    """Références ajoutées depuis l'application. tous=1 : retirées comprises (synchronisation)."""
-    return _avec_noms(STOCKAGE.references(tous))
+    """Références ajoutées depuis l'application. tous=1 : retirées et lignes du canevas
+    modifiées comprises (synchronisation)."""
+    liste = STOCKAGE.references(tous)
+    return _avec_noms(liste if tous else [r for r in liste if not r["cle"].startswith(CANEVAS)])
 
 
 @app.get("/api/references/canevas")
 def references_du_canevas(_: dict = Depends(utilisateur)):
-    """Références de la feuille REF du canevas CANVA NOMECLATURE (lecture seule)."""
-    return [{"ref": r.ref, "designation": r.designation, "nuance": r.nuance} for r in REFERENTIEL]
+    """Références de la feuille REF du canevas CANVA NOMECLATURE, modifications appliquées."""
+    modifs = {r["cle"][len(CANEVAS):]: r for r in _avec_noms(_references_base()) if r["cle"].startswith(CANEVAS)}
+    liste = []
+    for r in REFERENTIEL:
+        m = modifs.get(r.ref)
+        d = {"original": r.ref, "ref": r.ref, "designation": r.designation, "nuance": r.nuance, "modifiee": False}
+        if m:
+            d.update(ref=m["ref"], designation=m["designation"] or "", nuance=m["nuance"] or "", modifiee=True,
+                     auteur=m["auteur"], auteur_nom=m.get("auteur_nom"), modifie_le=m["modifie_le"],
+                     origine={"ref": r.ref, "designation": r.designation, "nuance": r.nuance})
+        liste.append(d)
+    return liste
+
+
+def _ligne_canevas(original: str) -> RefArticle:
+    r = next((r for r in REFERENTIEL if r.ref == original), None)
+    if not r:
+        raise HTTPException(404, f"« {original} » n'est pas dans la feuille REF du canevas.")
+    return r
+
+
+@app.put("/api/references/canevas")
+def modifier_reference_canevas(d: dict = Body(...), u: dict = Depends(utilisateur)):
+    """Modifie une ligne de la feuille REF du canevas ; revenir aux valeurs d'origine la rétablit."""
+    origine = _ligne_canevas(str(d.get("original") or ""))
+    ref, nuance = _champs_reference(d)
+    designation = str(d.get("designation") or "").strip() or origine.designation
+    if len(designation) > 120:
+        raise HTTPException(400, "Désignation trop longue.")
+    cle = CANEVAS + origine.ref
+    if (ref, designation, nuance) == (origine.ref, origine.designation, origine.nuance):
+        if STOCKAGE.reference(cle):
+            STOCKAGE.supprimer_reference(cle)
+    else:
+        STOCKAGE.enregistrer_reference(cle, ref, designation, nuance, u["identifiant"])
+    if SYNCHRO:
+        SYNCHRO.reveiller()
+    return next(x for x in references_du_canevas(u) if x["original"] == origine.ref)
+
+
+@app.post("/api/references/canevas/retablir")
+def retablir_reference_canevas(d: dict = Body(...), u: dict = Depends(utilisateur)):
+    """Annule la modification d'une ligne du canevas : la valeur d'origine revient."""
+    origine = _ligne_canevas(str(d.get("original") or ""))
+    if STOCKAGE.reference(CANEVAS + origine.ref):
+        STOCKAGE.supprimer_reference(CANEVAS + origine.ref)
+    if SYNCHRO:
+        SYNCHRO.reveiller()
+    return next(x for x in references_du_canevas(u) if x["original"] == origine.ref)
 
 
 def _profil_du_canevas(profil: str) -> RefArticle | None:
     formes = _formes_profil(profil)
-    return next((r for r in REFERENTIEL if _norm(r.designation) in formes), None)
+    return next((r for r in referentiel() if _norm(r.designation) in formes), None)
 
 
 def _champs_reference(d: dict) -> tuple[str, str]:
@@ -604,7 +677,7 @@ def exporter_references(_: dict = Depends(utilisateur)):
     from openpyxl.styles import Font, PatternFill
     from openpyxl.worksheet.table import Table, TableStyleInfo
 
-    liste = STOCKAGE.references()
+    liste = [r for r in STOCKAGE.references() if not r["cle"].startswith(CANEVAS)]
     wb = Workbook()
     ws = wb.active
     ws.title = "REF"

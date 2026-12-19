@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, FileSpreadsheet, Library, Loader2, Lock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, FileSpreadsheet, Library, Loader2, Pencil, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Avatar } from '@/components/avatar';
@@ -24,7 +24,9 @@ import {
   exporterReferences,
   listerReferences,
   modifierReference,
+  modifierReferenceCanevas,
   referencesCanevas,
+  retablirReferenceCanevas,
   supprimerReference,
   telecharger,
 } from '@/lib/api';
@@ -37,6 +39,7 @@ const SOURCES = [
   ['toutes', 'Toutes'],
   ['ajoutees', 'Ajoutées'],
   ['canevas', 'Canevas REF'],
+  ['modifiees', 'Canevas modifiées'],
 ];
 
 /** Page « Références » : la feuille REF du canevas et les références ajoutées depuis l'application. */
@@ -52,7 +55,9 @@ export default function References({ utilisateur }) {
 
   const charger = useCallback(async () => {
     try {
-      setAjoutees((await listerReferences()).map((r) => ({ ...r, source: 'ajoutee' })));
+      const [a, c] = await Promise.all([listerReferences(), referencesCanevas()]);
+      setAjoutees(a.map((r) => ({ ...r, source: 'ajoutee' })));
+      setCanevas(c.map((r) => ({ ...r, source: 'canevas', cle: `canevas:${r.original}` })));
       setErreur('');
     } catch (e) {
       setErreur(e.message);
@@ -61,15 +66,13 @@ export default function References({ utilisateur }) {
 
   useEffect(() => {
     charger();
-    referencesCanevas()
-      .then((l) => setCanevas(l.map((r, i) => ({ ...r, source: 'canevas', cle: `canevas-${i}` }))))
-      .catch((e) => setErreur(e.message));
   }, [charger]);
 
   const liste = useMemo(() => {
     if (!ajoutees || !canevas) return null;
     if (source === 'ajoutees') return ajoutees;
     if (source === 'canevas') return canevas;
+    if (source === 'modifiees') return canevas.filter((r) => r.modifiee);
     return [...ajoutees, ...canevas];
   }, [ajoutees, canevas, source]);
 
@@ -101,8 +104,9 @@ export default function References({ utilisateur }) {
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Références REF</h1>
         <p className="text-sm text-muted-foreground">
-          Toutes les références de la feuille REF du canevas CANVA NOMECLATURE, et celles ajoutées pour les profils
-          qui n'y figurent pas. Les références ajoutées servent à toutes les conversions et sont ajoutées à la feuille
+          Toutes les références de la feuille REF du canevas CANVA NOMECLATURE (modifiables), et celles ajoutées
+          pour les profils qui n'y figurent pas. Une ligne du canevas modifiée sert aux conversions et remplace la
+          ligne d'origine dans la feuille REF générée. Les références ajoutées servent à toutes les conversions et sont ajoutées à la feuille
           REF de chaque canevas généré.
         </p>
       </div>
@@ -124,7 +128,14 @@ export default function References({ utilisateur }) {
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border bg-muted/40 p-0.5">
               {SOURCES.map(([cle, libelle]) => {
-                const n = cle === 'ajoutees' ? ajoutees.length : cle === 'canevas' ? canevas.length : ajoutees.length + canevas.length;
+                const n =
+                  cle === 'ajoutees'
+                    ? ajoutees.length
+                    : cle === 'canevas'
+                      ? canevas.length
+                      : cle === 'modifiees'
+                        ? canevas.filter((r) => r.modifiee).length
+                        : ajoutees.length + canevas.length;
                 return (
                   <button
                     key={cle}
@@ -175,9 +186,13 @@ export default function References({ utilisateur }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {visibles.slice(0, limite).map((r) => (
+                  {visibles.slice(0, limite).map((r) =>
+                    r.source === 'canevas' ? (
+                      <LigneCanevas key={r.cle} r={r} onChange={charger} />
+                    ) : (
                     <LigneReference key={r.cle} r={r} admin={admin} onChange={charger} onSupprimer={() => setASupprimer(r)} />
-                  ))}
+                    ),
+                  )}
                 </tbody>
               </table>
               {visibles.length > limite && (
@@ -330,8 +345,7 @@ function LigneReference({ r, admin, onChange, onSupprimer }) {
   }
 
   const nom = r.auteur_nom || r.auteur;
-  if (r.source === 'canevas')
-    return (
+  return (
       <tr className="transition-colors hover:bg-muted/30">
         <td className="px-5 py-2.5 font-medium">{r.designation || '—'}</td>
         <td className="px-4 py-2.5 font-mono text-[13px]">{r.ref}</td>
@@ -423,6 +437,129 @@ function LigneReference({ r, admin, onChange, onSupprimer }) {
                 aria-label={`Retirer la référence de ${r.designation}`}
               >
                 <Trash2 />
+              </Button>
+            )}
+          </div>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+const original = (o) => [o.ref, o.designation, o.nuance].filter(Boolean).join(' · ');
+
+/** Ligne de la feuille REF du canevas : modifiable ; « rétablir » remet la valeur d'origine. */
+function LigneCanevas({ r, onChange }) {
+  const [edition, setEdition] = useState(null);
+  const [enCours, setEnCours] = useState(false);
+
+  async function enregistrer(e) {
+    e.preventDefault();
+    setEnCours(true);
+    try {
+      const x = await modifierReferenceCanevas({ original: r.original, ...edition });
+      toast.success(x.modifiee ? 'Référence du canevas modifiée' : "Valeur d'origine rétablie", {
+        description: `${r.original} → ${x.ref}`,
+      });
+      setEdition(null);
+      onChange();
+    } catch (err) {
+      toast.error('Modification impossible', { description: err.message });
+    } finally {
+      setEnCours(false);
+    }
+  }
+
+  async function retablir() {
+    setEnCours(true);
+    try {
+      await retablirReferenceCanevas(r.original);
+      toast.success("Valeur d'origine rétablie", { description: original(r.origine) });
+      onChange();
+    } catch (err) {
+      toast.error('Rétablissement impossible', { description: err.message });
+    } finally {
+      setEnCours(false);
+    }
+  }
+
+  const champ = (k, props) => (
+    <Input
+      value={edition[k]}
+      onChange={(e) => setEdition((x) => ({ ...x, [k]: e.target.value }))}
+      className="h-8"
+      form={`canevas-${r.original}`}
+      {...props}
+    />
+  );
+  const nom = r.auteur_nom || r.auteur;
+  return (
+    <tr className={'transition-colors hover:bg-muted/30 ' + (r.modifiee ? 'bg-warning/5' : '')}>
+      {edition ? (
+        <>
+          <td className="px-5 py-2">{champ('designation', { 'aria-label': 'Désignation' })}</td>
+          <td className="px-4 py-2">{champ('ref', { 'aria-label': 'Référence', autoFocus: true })}</td>
+          <td className="px-4 py-2">{champ('nuance', { 'aria-label': 'Nuance', className: 'h-8 w-32' })}</td>
+        </>
+      ) : (
+        <>
+          <td className="px-5 py-2.5 font-medium">{r.designation || '—'}</td>
+          <td className="px-4 py-2.5 font-mono text-[13px]">{r.ref}</td>
+          <td className="px-4 py-2.5 text-muted-foreground">{r.nuance || '—'}</td>
+        </>
+      )}
+      <td className="px-4 py-2.5">
+        {r.modifiee ? (
+          <span className="inline-flex flex-col gap-1" title={`Origine : ${original(r.origine)}`}>
+            <span className="inline-flex w-fit items-center rounded-md border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-xs text-warning">
+              Canevas · modifiée
+            </span>
+            {nom && (
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <Avatar nom={nom} className="size-4 text-[8px]" /> {nom}
+              </span>
+            )}
+          </span>
+        ) : (
+          <span className="inline-flex items-center rounded-md border bg-muted/40 px-1.5 py-0.5 text-xs text-muted-foreground">
+            Canevas REF
+          </span>
+        )}
+      </td>
+      <td className="whitespace-nowrap px-4 py-2.5 text-muted-foreground">{r.modifiee ? dateCourte(r.modifie_le) : '—'}</td>
+      <td className="px-5 py-2">
+        {edition ? (
+          <form id={`canevas-${r.original}`} onSubmit={enregistrer} className="flex justify-end gap-1">
+            <Button type="submit" size="icon" variant="ghost" className="size-8 text-primary" disabled={enCours || !edition.ref.trim()} aria-label="Enregistrer">
+              {enCours ? <Loader2 className="animate-spin" /> : <Check />}
+            </Button>
+            <Button type="button" size="icon" variant="ghost" className="size-8 text-muted-foreground" onClick={() => setEdition(null)} aria-label="Annuler">
+              <X />
+            </Button>
+          </form>
+        ) : (
+          <div className="flex justify-end gap-1">
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-8 text-muted-foreground hover:text-foreground"
+              onClick={() => setEdition({ ref: r.ref, designation: r.designation || '', nuance: r.nuance || '' })}
+              title="Modifier"
+              aria-label={`Modifier ${r.original}`}
+            >
+              <Pencil />
+            </Button>
+            {r.modifiee && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 text-muted-foreground hover:text-foreground"
+                onClick={retablir}
+                disabled={enCours}
+                title={`Rétablir : ${original(r.origine)}`}
+                aria-label={`Rétablir ${r.original}`}
+              >
+                {enCours ? <Loader2 className="animate-spin" /> : <RotateCcw />}
               </Button>
             )}
           </div>

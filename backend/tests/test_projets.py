@@ -355,3 +355,41 @@ def test_of_incomplet_puis_complete(site):
     import base64
     ws = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x["contenu"])))["DEBITAGE NOMENC"]
     assert "[ROND0018]" in {row[7] for row in ws.iter_rows(min_row=2, values_only=True)}
+
+
+def test_modifier_reference_du_canevas(site):
+    """Une ligne de la feuille REF du canevas modifiée dans l'application sert aux
+    conversions et remplace la ligne d'origine dans la feuille REF générée ;
+    « rétablir » remet la valeur d'origine."""
+    if not OF.exists():
+        pytest.skip("OF 198 absent")
+    j = _jeton(site)
+    canevas = appel(site + "/api/references/canevas", jeton=j)
+    assert len(canevas) > 900 and not any(x["modifiee"] for x in canevas)
+    hea = next(x for x in canevas if x["original"] == "HEA0100")
+
+    x = appel(site + "/api/references/canevas", "PUT",
+              {"original": "HEA0100", "ref": "HEA0100-B", "designation": hea["designation"], "nuance": hea["nuance"]}, j)
+    assert (x["ref"], x["modifiee"], x["origine"]["ref"], x["auteur"]) == ("HEA0100-B", True, "HEA0100", "admin")
+    assert appel(site + "/api/references", jeton=j) == []  # pas une référence « ajoutée »
+
+    def convertir():
+        limite = "----essai"
+        corps = (f'--{limite}\r\nContent-Disposition: form-data; name="fichier"; filename="of198.xlsx"\r\n'
+                 f"Content-Type: application/octet-stream\r\n\r\n").encode() + OF.read_bytes() + f"\r\n--{limite}--\r\n".encode()
+        req = urllib.request.Request(site + "/api/convertir", corps, method="POST", headers={
+            "Content-Type": f"multipart/form-data; boundary={limite}", "Authorization": f"Bearer {j}"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            rep = json.load(r)
+        import base64
+        return openpyxl.load_workbook(io.BytesIO(base64.b64decode(rep["nomenclature"]["contenu"])))
+
+    wb = convertir()
+    composants = {c.value for c in wb["DEBITAGE NOMENC"]["H"] if c.value}
+    assert "[HEA0100-B]" in composants and "[HEA0100]" not in composants
+    refs = [c.value for c in wb["REF"]["A"]]
+    assert "HEA0100-B" in refs and "HEA0100" not in refs
+
+    x = appel(site + "/api/references/canevas/retablir", "POST", {"original": "HEA0100"}, j)
+    assert (x["ref"], x["modifiee"]) == ("HEA0100", False)
+    assert "[HEA0100]" in {c.value for c in convertir()["DEBITAGE NOMENC"]["H"] if c.value}

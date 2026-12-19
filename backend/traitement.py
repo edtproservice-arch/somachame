@@ -555,9 +555,21 @@ def _ajouter_a_ref(ws, articles: list[RefArticle]) -> None:
         table.autoFilter.ref = table.ref
 
 
+def _modifier_ref(ws, modifiees: dict[str, RefArticle]) -> None:
+    """Remplace dans la feuille REF les lignes du canevas modifiées depuis l'application
+    (clé : référence d'origine de la colonne A)."""
+    if not modifiees:
+        return
+    for ligne in ws.iter_rows(min_row=2, max_col=3):
+        a = modifiees.get(_texte(ligne[0].value))
+        if a:
+            ligne[0].value, ligne[1].value, ligne[2].value = a.ref, a.designation, a.nuance
+
+
 def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefArticle],
                                   manuelles: dict[str, str] | None = None,
                                   ajoutees: list[RefArticle] | None = None,
+                                  modifiees: dict[str, RefArticle] | None = None,
                                   ) -> tuple[bytes, dict, list[str], list[dict], list[RefArticle]]:
     """ajoutees : références enregistrées depuis l'application, écrites dans REF."""
     wb = load_workbook(CANEVAS_NOMENCLATURE)
@@ -758,6 +770,7 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
     }
     # REF : le référentiel du canevas, complété des références ajoutées depuis
     # l'application (celles enregistrées en base, puis celles saisies ici).
+    _modifier_ref(wb["REF"], modifiees or {})
     _ajouter_a_ref(wb["REF"], [a for a in (ajoutees or []) if _norm(a.designation) not in saisies] + list(saisies.values()))
     return _octets(wb), compte, alertes, refs_manquantes, list(saisies.values())
 
@@ -784,10 +797,13 @@ class Resultat:
 
 def traiter(contenu: bytes, code_projet: str = "", source: str = "", categorie: str = "",
             refs: list[RefArticle] | None = None, refs_manuelles: dict[str, str] | None = None,
-            ajoutees: list[RefArticle] | None = None) -> Resultat:
+            ajoutees: list[RefArticle] | None = None,
+            modifiees: dict[str, RefArticle] | None = None) -> Resultat:
     """refs_manuelles : {profil: référence} saisis pour les profils absents de REF.
     ajoutees : références déjà ajoutées depuis l'application (base), recherchées
-    après celles du canevas et écrites dans sa feuille REF."""
+    après celles du canevas et écrites dans sa feuille REF.
+    modifiees : {référence d'origine: article} lignes du canevas modifiées depuis
+    l'application ; refs doit déjà en tenir compte."""
     of = lire_of(contenu)
     p = Parametres(
         code_projet=(code_projet or of.code_affaire).strip(),
@@ -801,7 +817,7 @@ def traiter(contenu: bytes, code_projet: str = "", source: str = "", categorie: 
     refs = (refs if refs is not None else charger_referentiel()) + list(ajoutees or [])
     produit, cp = construire_canva_produit(of, p)
     manuelles = {_norm(k): v.strip() for k, v in (refs_manuelles or {}).items() if v and v.strip()}
-    nomenc, cn, alertes, manquants, saisies = construire_canva_nomenclature(of, p, refs, manuelles, ajoutees)
+    nomenc, cn, alertes, manquants, saisies = construire_canva_nomenclature(of, p, refs, manuelles, ajoutees, modifiees)
     return Resultat(of, p, produit, nomenc, cp, cn, alertes, manquants, saisies)
 
 

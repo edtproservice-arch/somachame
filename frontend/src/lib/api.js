@@ -177,6 +177,10 @@ export const modifierReference = (cle, r) =>
 export const supprimerReference = (cle) =>
   appel(`/api/references/${encodeURIComponent(cle)}`, { method: 'DELETE' });
 export const referencesCanevas = () => appel('/api/references/canevas');
+export const modifierReferenceCanevas = (r) =>
+  appel('/api/references/canevas', { method: 'PUT', body: JSON.stringify(r) });
+export const retablirReferenceCanevas = (original) =>
+  appel('/api/references/canevas/retablir', { method: 'POST', body: JSON.stringify({ original }) });
 export const exporterReferences = () => appel('/api/references/excel');
 /** Refait la conversion d'un OF enregistré avec les références disponibles maintenant. */
 export const regenererProjet = (cle) =>
