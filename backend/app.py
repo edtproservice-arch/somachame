@@ -277,8 +277,20 @@ def lister_projets(q: str = "", _: dict = Depends(utilisateur)):
     return {
         "base": STOCKAGE.type,
         "synchro": SYNCHRO.resume() if SYNCHRO else None,
-        "projets": STOCKAGE.lister(q),
+        "projets": _avec_noms(STOCKAGE.lister(q)),
     }
+
+
+def _avec_noms(liste: list[dict]) -> list[dict]:
+    """Ajoute le nom affiché de l'auteur (l'identifiant s'il est inconnu ici)."""
+    noms: dict[str, str] = {}
+    for p in liste:
+        ident = p.get("auteur")
+        if ident and ident not in noms:
+            u = COMPTES.trouver(ident)
+            noms[ident] = (u or {}).get("nom") or ident
+        p["auteur_nom"] = noms.get(ident) if ident else None
+    return liste
 
 
 @app.get("/api/projets/versions")

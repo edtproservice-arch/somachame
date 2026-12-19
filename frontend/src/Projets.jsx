@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { Avatar } from '@/components/avatar';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -153,6 +154,22 @@ export default function Projets({ onImporter }) {
   );
 }
 
+/** Badge « importé par » : avatar aux initiales et nom affiché. */
+function BadgeAuteur({ p, autres = 0, className }) {
+  if (!p.auteur) return null;
+  const nom = p.auteur_nom || p.auteur;
+  return (
+    <span
+      className={cn('inline-flex max-w-full items-center gap-1.5 rounded-full border bg-background py-0.5 pl-0.5 pr-2.5 text-xs', className)}
+      title={`Importé par ${nom} (${p.auteur})`}
+    >
+      <Avatar nom={nom} className="size-5 text-[9px]" />
+      <span className="truncate font-medium">{nom}</span>
+      {autres > 0 && <span className="shrink-0 text-muted-foreground">+{autres}</span>}
+    </span>
+  );
+}
+
 /** Mini-feuille d'un document : un clic le télécharge. */
 function Feuille({ p, doc, occupe, onClick, className, style, avecOf }) {
   const enCours = occupe === `${p.cle}:${doc.quoi}`;
@@ -195,6 +212,7 @@ function CarteAffaire({ code, projets, ouverte, onBasculer, occupe, telechargerD
   const nbDocs = projets.length * DOCUMENTS.length;
   const reste = nbDocs - DOCUMENTS.length;
   const angles = [-6, 0, 6];
+  const autresAuteurs = new Set(projets.map((p) => p.auteur).filter((a) => a && a !== recent.auteur)).size;
 
   return (
     <Card className={cn('overflow-hidden transition-colors', ouverte ? 'border-primary/50 lg:col-span-2 2xl:col-span-3' : 'hover:border-primary/40')}>
@@ -215,6 +233,7 @@ function CarteAffaire({ code, projets, ouverte, onBasculer, occupe, telechargerD
           <span className="truncate text-xs text-muted-foreground">
             Dernier : OF {recent.num_of} — {dateCourte(recent.modifie_le)}
           </span>
+          <BadgeAuteur p={recent} autres={autresAuteurs} className="mt-2 self-start" />
         </div>
 
         {/* Les trois documents de l'OF le plus récent, en éventail. */}
@@ -275,11 +294,11 @@ function LigneOf({ p, occupe, telechargerDoc, onChange }) {
         <p className="truncate text-sm text-muted-foreground" title={p.designation}>
           {p.designation || 'Sans désignation'}
         </p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {dateCourte(p.modifie_le)}
-          {p.auteur && ` · ${p.auteur}`}
-          {p.en_attente && <span className="text-warning"> · en attente d'envoi</span>}
-        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <BadgeAuteur p={p} />
+          <span>{dateCourte(p.modifie_le)}</span>
+          {p.en_attente && <span className="text-warning">· en attente d'envoi</span>}
+        </div>
       </div>
       <div className="flex items-center gap-3">
         {DOCUMENTS.map((doc) => (
