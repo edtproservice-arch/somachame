@@ -1,3 +1,4 @@
+import { teinte } from '@/lib/couleurs';
 import { cn } from '@/lib/utils';
 
 /** Initiales d'un nom : « Ali Benali » → « AB », « admin » → « AD ». */
@@ -7,13 +8,14 @@ export function initiales(nom = '') {
   return (mots[0] ?? '?').slice(0, 2).toUpperCase();
 }
 
-/** Pastille ronde aux initiales, sur fond vert pâle. */
+/** Pastille ronde aux initiales ; chaque personne garde sa couleur. */
 export function Avatar({ nom, className }) {
   return (
     <span
       aria-hidden
       className={cn(
-        'inline-flex size-8 shrink-0 select-none items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary ring-1 ring-primary/20',
+        'inline-flex size-8 shrink-0 select-none items-center justify-center rounded-full text-xs font-semibold ring-1',
+        teinte(nom),
         className,
       )}
     >

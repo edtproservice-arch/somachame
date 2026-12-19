@@ -163,3 +163,5 @@ export const modifierUtilisateur = (identifiant, champs) =>
   });
 export const modifierProfil = (champs) =>
   appel('/api/moi', { method: 'PUT', body: JSON.stringify(champs) });
+export const exporterListeProjets = (q = '') =>
+  appel(`/api/projets/liste-excel?q=${encodeURIComponent(q)}`);

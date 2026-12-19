@@ -5,6 +5,7 @@ import {
   LayoutGrid,
   List,
   Loader2,
+  Sheet,
   Search,
   Trash2,
   Upload,
@@ -17,7 +18,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { estBureau, fichierProjet, listerProjets, supprimerProjet, telecharger } from '@/lib/api';
+import { estBureau, exporterListeProjets, fichierProjet, listerProjets, supprimerProjet, telecharger } from '@/lib/api';
+import { COULEUR_FICHIER, teinte } from '@/lib/couleurs';
 import { cn } from '@/lib/utils';
 
 const dateCourte = (iso) =>
@@ -83,6 +85,7 @@ export default function Projets({ onImporter }) {
         <>
           <div className="space-y-4">
             <BarreOutils
+              nombre={visibles.length}
               vue={vue}
               setVue={setVue}
               recherche={recherche}
@@ -119,7 +122,23 @@ export default function Projets({ onImporter }) {
   );
 }
 
-function BarreOutils({ vue, setVue, recherche, setRecherche }) {
+function BarreOutils({ nombre, vue, setVue, recherche, setRecherche }) {
+  const [exporte, setExporte] = useState(false);
+
+  async function exporter() {
+    setExporte(true);
+    try {
+      const f = await exporterListeProjets(recherche);
+      const chemin = await telecharger(f.contenu, f.nom);
+      if (estBureau && chemin) toast.success('Liste exportée', { description: chemin });
+      else if (!estBureau) toast.success('Liste exportée', { description: `${f.nombre} OF · ${f.nom}` });
+    } catch (e) {
+      toast.error('Export impossible', { description: e.message });
+    } finally {
+      setExporte(false);
+    }
+  }
+
   const vues = [
     ['table', 'Table', List],
     ['galerie', 'Galerie', LayoutGrid],
@@ -152,6 +171,10 @@ function BarreOutils({ vue, setVue, recherche, setRecherche }) {
           className="h-8 pl-8"
         />
       </div>
+      <Button size="sm" variant="outline" onClick={exporter} disabled={exporte || !nombre} title="Exporter la liste affichée en Excel">
+        {exporte ? <Loader2 className="animate-spin text-emerald-600" /> : <Sheet className="text-emerald-600" />}
+        Exporter
+      </Button>
     </div>
   );
 }
@@ -198,7 +221,11 @@ function BoutonsFichiers({ occupe, recuperer, compact }) {
       disabled={!!occupe}
       title={`Télécharger : ${libelle}`}
     >
-      {occupe === quoi ? <Loader2 className="animate-spin text-primary" /> : <FileSpreadsheet className="text-primary" />}
+      {occupe === quoi ? (
+        <Loader2 className={cn('animate-spin', COULEUR_FICHIER[quoi])} />
+      ) : (
+        <FileSpreadsheet className={COULEUR_FICHIER[quoi]} />
+      )}
       <span className="truncate">{compact && quoi === 'nomenclature' ? 'Nomencl.' : libelle}</span>
     </Button>
   ));
@@ -297,8 +324,10 @@ function LigneProjet({ p, afficherEtat, onChange }) {
         </div>
       </td>
       <td className="px-4 py-3">
-        <p className="font-medium">{p.code_affaire}</p>
-        {p.client && <p className="max-w-40 truncate text-xs text-muted-foreground">{p.client}</p>}
+        <span className={cn('inline-flex rounded-md px-2 py-0.5 text-xs font-semibold ring-1', teinte(p.code_affaire))}>
+          {p.code_affaire}
+        </span>
+        {p.client && <p className="mt-1 max-w-40 truncate text-xs text-muted-foreground">{p.client}</p>}
       </td>
       <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{dateCourte(p.modifie_le)}</td>
       <td className="px-4 py-3">
@@ -333,7 +362,9 @@ function CarteProjet({ p, afficherEtat, onChange }) {
         <Titre p={p} />
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        <Badge variant="secondary" className="font-normal">Affaire {p.code_affaire}</Badge>
+        <span className={cn('inline-flex rounded-md px-2 py-0.5 text-xs font-medium ring-1', teinte(p.code_affaire))}>
+          Affaire {p.code_affaire}
+        </span>
         {afficherEtat && <Etat p={p} />}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

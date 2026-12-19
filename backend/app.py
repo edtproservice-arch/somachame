@@ -293,6 +293,64 @@ def _avec_noms(liste: list[dict]) -> list[dict]:
     return liste
 
 
+@app.get("/api/projets/liste-excel")
+def exporter_liste(q: str = "", _: dict = Depends(utilisateur)):
+    """La liste des projets (même recherche que la page) en classeur Excel."""
+    import io
+    from datetime import datetime
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.table import Table, TableStyleInfo
+
+    liste = _avec_noms(STOCKAGE.lister(q))
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Projets"
+    entetes = ["Affaire", "Client", "Projet", "N° OF", "Révision", "Désignation",
+               "Date OF", "Enregistré le", "Importé par", "Poste"]
+    ws.append(entetes)
+
+    def date(iso):
+        try:
+            return datetime.fromisoformat(iso).replace(tzinfo=None) if iso else None
+        except ValueError:
+            return iso
+
+    for p in liste:
+        ws.append([p.get("code_affaire"), p.get("client"), p.get("projet"), p.get("num_of"),
+                   p.get("revision"), p.get("designation"), p.get("date_of"),
+                   date(p.get("modifie_le")), p.get("auteur_nom") or p.get("auteur"), p.get("poste")])
+
+    fin = get_column_letter(len(entetes))
+    if liste:
+        t = Table(displayName="Projets", ref=f"A1:{fin}{len(liste) + 1}")
+        t.tableStyleInfo = TableStyleInfo(name="TableStyleMedium7", showRowStripes=True)
+        ws.add_table(t)
+    vert = PatternFill("solid", fgColor="157F3C")
+    fin_bord = Side(style="thin", color="D4D4D4")
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = vert
+        c.alignment = Alignment(vertical="center")
+        c.border = Border(bottom=fin_bord)
+    for ligne in ws.iter_rows(min_row=2):
+        ligne[7].number_format = "dd/mm/yyyy hh:mm"
+    for i, largeur in enumerate([10, 22, 26, 9, 9, 44, 12, 17, 20, 12], start=1):
+        ws.column_dimensions[get_column_letter(i)].width = largeur
+    ws.freeze_panes = "A2"
+    ws.row_dimensions[1].height = 22
+
+    tampon = io.BytesIO()
+    wb.save(tampon)
+    return {
+        "nom": f"Projets SOMACHAME {datetime.now():%Y-%m-%d}.xlsx",
+        "contenu": base64.b64encode(tampon.getvalue()).decode(),
+        "nombre": len(liste),
+    }
+
+
 @app.get("/api/projets/versions")
 def versions(_: dict = Depends(utilisateur)):
     return STOCKAGE.versions()

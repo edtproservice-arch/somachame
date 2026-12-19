@@ -4,6 +4,7 @@ De vrais serveurs (sous-processus uvicorn) jouent le site en ligne
 (SOMACHAME_ROLE=serveur, SQLite) et un poste qui s'y connecte.
 """
 
+import openpyxl
 import json
 import os
 import socket
@@ -137,6 +138,11 @@ def test_site_exige_connexion(site):
     with pytest.raises(urllib.error.HTTPError) as e:  # pas administrateur
         appel(site + "/api/utilisateurs", jeton=j_ali)
     assert e.value.code == 403
+    # Export Excel de la liste des projets.
+    import base64, io
+    x = appel(site + "/api/projets/liste-excel", jeton=j_ali)
+    feuille = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x["contenu"])))["Projets"]
+    assert feuille["A1"].value == "Affaire" and feuille.max_row == x["nombre"] + 1
     # Profil : son nom, et son mot de passe seulement avec l'actuel.
     assert appel(site + "/api/moi", "PUT", {"nom": "Ali B."}, j_ali)["nom"] == "Ali B."
     with pytest.raises(urllib.error.HTTPError) as e:
