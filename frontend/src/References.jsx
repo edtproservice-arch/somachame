@@ -346,24 +346,6 @@ function LigneReference({ r, admin, onChange, onSupprimer }) {
 
   const nom = r.auteur_nom || r.auteur;
   return (
-      <tr className="transition-colors hover:bg-muted/30">
-        <td className="px-5 py-2.5 font-medium">{r.designation || '—'}</td>
-        <td className="px-4 py-2.5 font-mono text-[13px]">{r.ref}</td>
-        <td className="px-4 py-2.5 text-muted-foreground">{r.nuance || '—'}</td>
-        <td className="px-4 py-2.5">
-          <span className="inline-flex items-center rounded-md border bg-muted/40 px-1.5 py-0.5 text-xs text-muted-foreground">
-            Canevas REF
-          </span>
-        </td>
-        <td className="px-4 py-2.5 text-muted-foreground">—</td>
-        <td className="px-5 py-2.5">
-          <div className="flex justify-end pr-2 text-muted-foreground/60" title="Référence du canevas : modifiable dans le fichier modèle">
-            <Lock className="size-3.5" />
-          </div>
-        </td>
-      </tr>
-    );
-  return (
     <tr className="transition-colors hover:bg-muted/30">
       <td className="px-5 py-3 font-medium">{r.designation}</td>
       {edition ? (
