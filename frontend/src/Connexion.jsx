@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, Loader2, LogIn } from 'lucide-react';
+import { AlertTriangle, Loader2 } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -77,7 +77,7 @@ export default function Connexion({ onConnecte }) {
               )}
 
               <Button type="submit" className="w-full" disabled={enCours || !identifiant.trim() || !motDePasse}>
-                {enCours ? <Loader2 className="animate-spin" /> : <LogIn />}
+                {enCours && <Loader2 className="animate-spin" />}
                 Se connecter
               </Button>
             </form>
