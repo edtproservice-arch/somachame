@@ -295,7 +295,19 @@ def _avec_noms(liste: list[dict]) -> list[dict]:
 
 @app.get("/api/projets/liste-excel")
 def exporter_liste(q: str = "", _: dict = Depends(utilisateur)):
-    """La liste des projets (même recherche que la page) en classeur Excel."""
+    """La liste des projets (recherche q) en classeur Excel."""
+    return _classeur_projets(_avec_noms(STOCKAGE.lister(q)))
+
+
+@app.post("/api/projets/liste-excel")
+def exporter_selection(d: dict = Body(...), _: dict = Depends(utilisateur)):
+    """Les projets donnés par leur clé, dans cet ordre (filtres et tri de la page)."""
+    cles = [str(c) for c in d.get("cles") or []]
+    par_cle = {p["cle"]: p for p in _avec_noms(STOCKAGE.lister(""))}
+    return _classeur_projets([par_cle[c] for c in cles if c in par_cle])
+
+
+def _classeur_projets(liste: list[dict]) -> dict:
     import io
     from datetime import datetime
 
@@ -304,7 +316,6 @@ def exporter_liste(q: str = "", _: dict = Depends(utilisateur)):
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.table import Table, TableStyleInfo
 
-    liste = _avec_noms(STOCKAGE.lister(q))
     wb = Workbook()
     ws = wb.active
     ws.title = "Projets"

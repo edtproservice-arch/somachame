@@ -163,5 +163,6 @@ export const modifierUtilisateur = (identifiant, champs) =>
   });
 export const modifierProfil = (champs) =>
   appel('/api/moi', { method: 'PUT', body: JSON.stringify(champs) });
-export const exporterListeProjets = (q = '') =>
-  appel(`/api/projets/liste-excel?q=${encodeURIComponent(q)}`);
+/** Classeur Excel des projets donnés par leur clé, dans cet ordre. */
+export const exporterListeProjets = (cles) =>
+  appel('/api/projets/liste-excel', { method: 'POST', body: JSON.stringify({ cles }) });

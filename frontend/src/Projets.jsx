@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   FileSpreadsheet,
+  FilterX,
   LayoutGrid,
   List,
   Loader2,
-  Sheet,
   Search,
   Trash2,
   Upload,
@@ -14,12 +17,22 @@ import { toast } from 'sonner';
 
 import { Avatar } from '@/components/avatar';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { estBureau, exporterListeProjets, fichierProjet, listerProjets, supprimerProjet, telecharger } from '@/lib/api';
-import { COULEUR_FICHIER, teinte } from '@/lib/couleurs';
 import { cn } from '@/lib/utils';
 
 const dateCourte = (iso) =>
@@ -31,13 +44,29 @@ const FICHIERS = [
   ['nomenclature', 'Nomenclature'],
 ];
 
-/** Page « Projets » (accueil) : affaires en cartes, puis les OF en table ou en galerie. */
+const TOUS = '__tous__';
+
+/** Colonnes triables : clé de tri → valeur comparée. */
+const TRIS = {
+  date: { libelle: 'Date', valeur: (p) => p.modifie_le || '' },
+  of: { libelle: 'N° OF', valeur: (p) => Number(p.num_of) || 0 },
+  affaire: { libelle: 'Affaire', valeur: (p) => p.code_affaire || '' },
+  auteur: { libelle: 'Importé par', valeur: (p) => (p.auteur_nom || p.auteur || '').toLowerCase() },
+};
+
+const auteurDe = (p) => p.auteur_nom || p.auteur || '';
+
+/** Page « Projets » (accueil) : les OF convertis, en table ou en galerie. */
 export default function Projets({ onImporter }) {
   const [recherche, setRecherche] = useState('');
   const [donnees, setDonnees] = useState(null);
   const [erreur, setErreur] = useState(null);
   const [charge, setCharge] = useState(true);
   const [vue, setVue] = useState(() => localStorage.getItem('somachame-vue-projets') || 'table');
+  const [filtreAffaire, setFiltreAffaire] = useState(TOUS);
+  const [filtreAuteur, setFiltreAuteur] = useState(TOUS);
+  const [tri, setTri] = useState({ cle: 'date', sens: 'desc' });
+  const [aSupprimer, setASupprimer] = useState(null);
 
   const charger = useCallback(async (q) => {
     setCharge(true);
@@ -58,17 +87,47 @@ export default function Projets({ onImporter }) {
 
   useEffect(() => localStorage.setItem('somachame-vue-projets', vue), [vue]);
 
-  const projets = donnees?.projets ?? [];
-  const visibles = projets;
+  const projets = useMemo(() => donnees?.projets ?? [], [donnees]);
+  const affaires = useMemo(() => [...new Set(projets.map((p) => p.code_affaire))].sort(), [projets]);
+  const auteurs = useMemo(() => [...new Set(projets.map(auteurDe).filter(Boolean))].sort(), [projets]);
+
+  const visibles = useMemo(() => {
+    const { valeur } = TRIS[tri.cle];
+    const signe = tri.sens === 'asc' ? 1 : -1;
+    return projets
+      .filter((p) => filtreAffaire === TOUS || p.code_affaire === filtreAffaire)
+      .filter((p) => filtreAuteur === TOUS || auteurDe(p) === filtreAuteur)
+      .sort((a, b) => {
+        const x = valeur(a);
+        const y = valeur(b);
+        return (x < y ? -1 : x > y ? 1 : 0) * signe;
+      });
+  }, [projets, filtreAffaire, filtreAuteur, tri]);
+
+  const filtresActifs = filtreAffaire !== TOUS || filtreAuteur !== TOUS;
   const afficherEtat = donnees?.base === 'poste' && !!donnees?.synchro?.active;
 
+  function trierPar(cle) {
+    setTri((t) => (t.cle === cle ? { cle, sens: t.sens === 'asc' ? 'desc' : 'asc' } : { cle, sens: cle === 'date' ? 'desc' : 'asc' }));
+  }
+
+  async function confirmerSuppression() {
+    const p = aSupprimer;
+    setASupprimer(null);
+    try {
+      await supprimerProjet(p.cle);
+      toast.success('Projet supprimé', { description: `OF ${p.num_of} · affaire ${p.code_affaire}` });
+      charger(recherche);
+    } catch (e) {
+      toast.error('Suppression impossible', { description: e.message });
+    }
+  }
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Projets</h1>
-        <p className="text-sm text-muted-foreground">
-          Chaque OF converti est enregistré avec son fichier et ses deux canevas.
-        </p>
+        <p className="text-sm text-muted-foreground">Chaque OF converti est enregistré avec son fichier et ses deux canevas.</p>
       </div>
 
       {erreur ? (
@@ -82,53 +141,120 @@ export default function Projets({ onImporter }) {
           <Loader2 className="size-4 animate-spin" /> Chargement…
         </div>
       ) : (
-        <>
-          <div className="space-y-4">
-            <BarreOutils
-              nombre={visibles.length}
-              vue={vue}
-              setVue={setVue}
-              recherche={recherche}
-              setRecherche={setRecherche}
-            />
+        <div className="space-y-4">
+          <BarreOutils
+            vue={vue}
+            setVue={setVue}
+            recherche={recherche}
+            setRecherche={setRecherche}
+            visibles={visibles}
+          />
 
-            {visibles.length === 0 ? (
-              <Card className="flex flex-col items-center gap-3 py-12 text-center">
-                <div className="flex size-11 items-center justify-center rounded-lg bg-muted">
-                  <FileSpreadsheet className="size-5 text-muted-foreground" />
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  {recherche ? 'Aucun projet ne correspond à la recherche.' : 'Aucun projet enregistré pour le moment.'}
-                </p>
-                {!recherche && (
-                  <Button size="sm" onClick={onImporter}>
-                    <Upload /> Importer un OF
-                  </Button>
-                )}
-              </Card>
-            ) : vue === 'galerie' ? (
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {visibles.map((p) => (
-                  <CarteProjet key={p.cle} p={p} afficherEtat={afficherEtat} onChange={() => charger(recherche)} />
-                ))}
-              </div>
-            ) : (
-              <TableProjets projets={visibles} afficherEtat={afficherEtat} onChange={() => charger(recherche)} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Filtre libelle="Affaire" valeur={filtreAffaire} onChange={setFiltreAffaire} options={affaires} tous="Toutes les affaires" />
+            <Filtre libelle="Importé par" valeur={filtreAuteur} onChange={setFiltreAuteur} options={auteurs} tous="Tout le monde" />
+            <Select value={`${tri.cle}:${tri.sens}`} onValueChange={(v) => { const [cle, sens] = v.split(':'); setTri({ cle, sens }); }}>
+              <SelectTrigger className="h-8 w-auto gap-2 text-sm" aria-label="Trier">
+                <ArrowUpDown className="size-3.5 text-muted-foreground" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="date:desc">Plus récents d'abord</SelectItem>
+                <SelectItem value="date:asc">Plus anciens d'abord</SelectItem>
+                <SelectItem value="of:asc">N° OF croissant</SelectItem>
+                <SelectItem value="of:desc">N° OF décroissant</SelectItem>
+                <SelectItem value="affaire:asc">Affaire (A → Z)</SelectItem>
+                <SelectItem value="affaire:desc">Affaire (Z → A)</SelectItem>
+                <SelectItem value="auteur:asc">Importé par (A → Z)</SelectItem>
+                <SelectItem value="auteur:desc">Importé par (Z → A)</SelectItem>
+              </SelectContent>
+            </Select>
+            {filtresActifs && (
+              <Button size="sm" variant="ghost" className="h-8 text-muted-foreground" onClick={() => { setFiltreAffaire(TOUS); setFiltreAuteur(TOUS); }}>
+                <FilterX /> Effacer les filtres
+              </Button>
             )}
+            <span className="ml-auto text-xs text-muted-foreground">
+              {visibles.length} OF{visibles.length !== projets.length ? ` sur ${projets.length}` : ''}
+            </span>
           </div>
-        </>
+
+          {visibles.length === 0 ? (
+            <Card className="flex flex-col items-center gap-3 py-12 text-center">
+              <div className="flex size-11 items-center justify-center rounded-lg bg-muted">
+                <FileSpreadsheet className="size-5 text-muted-foreground" />
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {recherche || filtresActifs ? 'Aucun projet ne correspond.' : 'Aucun projet enregistré pour le moment.'}
+              </p>
+              {!recherche && !filtresActifs && (
+                <Button size="sm" onClick={onImporter}>
+                  <Upload /> Importer un OF
+                </Button>
+              )}
+            </Card>
+          ) : vue === 'galerie' ? (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {visibles.map((p) => (
+                <CarteProjet key={p.cle} p={p} afficherEtat={afficherEtat} onSupprimer={() => setASupprimer(p)} />
+              ))}
+            </div>
+          ) : (
+            <TableProjets projets={visibles} afficherEtat={afficherEtat} tri={tri} trierPar={trierPar} onSupprimer={setASupprimer} />
+          )}
+        </div>
       )}
+
+      <AlertDialog open={!!aSupprimer} onOpenChange={(o) => !o && setASupprimer(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer l'OF {aSupprimer?.num_of} ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Le projet de l'affaire {aSupprimer?.code_affaire}
+              {aSupprimer?.designation ? ` (${aSupprimer.designation})` : ''} sera retiré, avec l'OF déposé et ses deux
+              canevas, pour tout le monde. Les fichiers déjà téléchargés ne sont pas touchés.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmerSuppression} className={buttonVariants({ variant: 'destructive' })}>
+              Supprimer
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
 
-function BarreOutils({ nombre, vue, setVue, recherche, setRecherche }) {
+function Filtre({ libelle, valeur, onChange, options, tous }) {
+  return (
+    <Select value={valeur} onValueChange={onChange}>
+      <SelectTrigger
+        className={cn('h-8 w-auto min-w-40 gap-2 text-sm', valeur !== TOUS && 'border-primary/50 bg-primary/5')}
+        aria-label={libelle}
+      >
+        <span className="text-muted-foreground">{libelle} :</span>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={TOUS}>{tous}</SelectItem>
+        {options.map((o) => (
+          <SelectItem key={o} value={o}>{o}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function BarreOutils({ vue, setVue, recherche, setRecherche, visibles }) {
   const [exporte, setExporte] = useState(false);
 
   async function exporter() {
     setExporte(true);
     try {
-      const f = await exporterListeProjets(recherche);
+      // Exactement les lignes affichées : même filtre et même ordre.
+      const f = await exporterListeProjets(visibles.map((p) => p.cle));
       const chemin = await telecharger(f.contenu, f.nom);
       if (estBureau && chemin) toast.success('Liste exportée', { description: chemin });
       else if (!estBureau) toast.success('Liste exportée', { description: `${f.nombre} OF · ${f.nom}` });
@@ -164,25 +290,19 @@ function BarreOutils({ nombre, vue, setVue, recherche, setRecherche }) {
 
       <div className="relative ml-auto w-full sm:w-60">
         <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={recherche}
-          onChange={(e) => setRecherche(e.target.value)}
-          placeholder="Rechercher…"
-          className="h-8 pl-8"
-        />
+        <Input value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Rechercher…" className="h-8 pl-8" />
       </div>
-      <Button size="sm" variant="outline" onClick={exporter} disabled={exporte || !nombre} title="Exporter la liste affichée en Excel">
-        {exporte ? <Loader2 className="animate-spin text-emerald-600" /> : <Sheet className="text-emerald-600" />}
+      <Button size="sm" variant="outline" onClick={exporter} disabled={exporte || !visibles.length} title="Exporter la liste affichée en Excel">
+        {exporte ? <Loader2 className="animate-spin text-green-600" /> : <FileSpreadsheet className="text-green-600" />}
         Exporter
       </Button>
     </div>
   );
 }
 
-/** Téléchargement des fichiers d'un projet et suppression. */
-function useActions(p, onChange) {
+/** Téléchargement des trois fichiers d'un projet. */
+function useTelechargement(p) {
   const [occupe, setOccupe] = useState('');
-
   async function recuperer(quoi) {
     setOccupe(quoi);
     try {
@@ -195,19 +315,7 @@ function useActions(p, onChange) {
       setOccupe('');
     }
   }
-
-  async function supprimer() {
-    if (!window.confirm(`Supprimer le projet OF ${p.num_of} (affaire ${p.code_affaire}) ?`)) return;
-    try {
-      await supprimerProjet(p.cle);
-      toast.success('Projet supprimé');
-      onChange();
-    } catch (e) {
-      toast.error('Suppression impossible', { description: e.message });
-    }
-  }
-
-  return { occupe, recuperer, supprimer };
+  return { occupe, recuperer };
 }
 
 function BoutonsFichiers({ occupe, recuperer, compact }) {
@@ -221,23 +329,19 @@ function BoutonsFichiers({ occupe, recuperer, compact }) {
       disabled={!!occupe}
       title={`Télécharger : ${libelle}`}
     >
-      {occupe === quoi ? (
-        <Loader2 className={cn('animate-spin', COULEUR_FICHIER[quoi])} />
-      ) : (
-        <FileSpreadsheet className={COULEUR_FICHIER[quoi]} />
-      )}
+      {occupe === quoi ? <Loader2 className="animate-spin text-green-600" /> : <FileSpreadsheet className="text-green-600" />}
       <span className="truncate">{compact && quoi === 'nomenclature' ? 'Nomencl.' : libelle}</span>
     </Button>
   ));
 }
 
-function BoutonSupprimer({ p, supprimer }) {
+function BoutonSupprimer({ p, onClick }) {
   return (
     <Button
       size="icon"
       variant="ghost"
       className="size-8 text-muted-foreground hover:text-destructive"
-      onClick={supprimer}
+      onClick={onClick}
       title="Supprimer le projet"
       aria-label={`Supprimer le projet OF ${p.num_of}`}
     >
@@ -250,7 +354,7 @@ function Etat({ p }) {
   return p.en_attente ? (
     <Badge variant="outline" className="border-transparent bg-warning/15 font-normal text-warning">En attente</Badge>
   ) : (
-    <Badge variant="outline" className="border-transparent bg-primary/10 font-normal text-primary">Synchronisé</Badge>
+    <Badge variant="secondary" className="font-normal">Synchronisé</Badge>
   );
 }
 
@@ -273,7 +377,7 @@ function Titre({ p }) {
 /** Badge « importé par » : avatar aux initiales et nom affiché. */
 function BadgeAuteur({ p }) {
   if (!p.auteur) return <span className="text-muted-foreground">—</span>;
-  const nom = p.auteur_nom || p.auteur;
+  const nom = auteurDe(p);
   return (
     <span
       className="inline-flex max-w-full items-center gap-1.5 rounded-full border bg-background py-0.5 pl-0.5 pr-2.5 text-xs"
@@ -285,23 +389,40 @@ function BadgeAuteur({ p }) {
   );
 }
 
-function TableProjets({ projets, afficherEtat, onChange }) {
+function EnTeteTri({ cle, tri, trierPar, children, className }) {
+  const actif = tri.cle === cle;
+  const Icone = !actif ? ArrowUpDown : tri.sens === 'asc' ? ArrowUp : ArrowDown;
+  return (
+    <th className={cn('px-4 py-3 font-medium', className)} aria-sort={actif ? (tri.sens === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button
+        type="button"
+        onClick={() => trierPar(cle)}
+        className={cn('-mx-1 inline-flex items-center gap-1 rounded px-1 uppercase tracking-wider hover:text-foreground', actif && 'text-foreground')}
+      >
+        {children}
+        <Icone className={cn('size-3', !actif && 'opacity-40')} />
+      </button>
+    </th>
+  );
+}
+
+function TableProjets({ projets, afficherEtat, tri, trierPar, onSupprimer }) {
   return (
     <div className="overflow-x-auto rounded-xl border">
       <table className="w-full text-sm">
         <thead className="bg-muted/50 text-left text-xs uppercase tracking-wider text-muted-foreground">
           <tr>
-            <th className="px-5 py-3 font-medium">Document</th>
-            <th className="px-4 py-3 font-medium">Affaire</th>
-            <th className="px-4 py-3 font-medium">Date</th>
-            <th className="px-4 py-3 font-medium">Importé par</th>
+            <EnTeteTri cle="of" tri={tri} trierPar={trierPar} className="pl-5">Document</EnTeteTri>
+            <EnTeteTri cle="affaire" tri={tri} trierPar={trierPar}>Affaire</EnTeteTri>
+            <EnTeteTri cle="date" tri={tri} trierPar={trierPar}>Date</EnTeteTri>
+            <EnTeteTri cle="auteur" tri={tri} trierPar={trierPar}>Importé par</EnTeteTri>
             {afficherEtat && <th className="px-4 py-3 font-medium">État</th>}
             <th className="px-5 py-3 text-right font-medium">Fichiers</th>
           </tr>
         </thead>
         <tbody className="divide-y">
           {projets.map((p) => (
-            <LigneProjet key={p.cle} p={p} afficherEtat={afficherEtat} onChange={onChange} />
+            <LigneProjet key={p.cle} p={p} afficherEtat={afficherEtat} onSupprimer={() => onSupprimer(p)} />
           ))}
         </tbody>
       </table>
@@ -309,14 +430,14 @@ function TableProjets({ projets, afficherEtat, onChange }) {
   );
 }
 
-function LigneProjet({ p, afficherEtat, onChange }) {
-  const { occupe, recuperer, supprimer } = useActions(p, onChange);
+function LigneProjet({ p, afficherEtat, onSupprimer }) {
+  const { occupe, recuperer } = useTelechargement(p);
   return (
     <tr className="transition-colors hover:bg-muted/30">
       <td className="px-5 py-3">
         <div className="flex items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-            <FileSpreadsheet className="size-5 text-primary" />
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+            <FileSpreadsheet className="size-5 text-green-600" />
           </div>
           <div className="min-w-0 max-w-72">
             <Titre p={p} />
@@ -324,10 +445,8 @@ function LigneProjet({ p, afficherEtat, onChange }) {
         </div>
       </td>
       <td className="px-4 py-3">
-        <span className={cn('inline-flex rounded-md px-2 py-0.5 text-xs font-semibold ring-1', teinte(p.code_affaire))}>
-          {p.code_affaire}
-        </span>
-        {p.client && <p className="mt-1 max-w-40 truncate text-xs text-muted-foreground">{p.client}</p>}
+        <p className="font-medium">{p.code_affaire}</p>
+        {p.client && <p className="max-w-40 truncate text-xs text-muted-foreground">{p.client}</p>}
       </td>
       <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{dateCourte(p.modifie_le)}</td>
       <td className="px-4 py-3">
@@ -341,30 +460,28 @@ function LigneProjet({ p, afficherEtat, onChange }) {
       <td className="px-5 py-3">
         <div className="flex items-center justify-end gap-1.5">
           <BoutonsFichiers occupe={occupe} recuperer={recuperer} />
-          <BoutonSupprimer p={p} supprimer={supprimer} />
+          <BoutonSupprimer p={p} onClick={onSupprimer} />
         </div>
       </td>
     </tr>
   );
 }
 
-function CarteProjet({ p, afficherEtat, onChange }) {
-  const { occupe, recuperer, supprimer } = useActions(p, onChange);
+function CarteProjet({ p, afficherEtat, onSupprimer }) {
+  const { occupe, recuperer } = useTelechargement(p);
   return (
-    <Card className="flex flex-col gap-3 p-5 transition-colors hover:border-primary/40">
+    <Card className="flex flex-col gap-3 p-5 transition-colors hover:border-foreground/20">
       <div className="flex items-start justify-between">
-        <div className="flex size-10 items-center justify-center rounded-lg bg-primary/10">
-          <FileSpreadsheet className="size-5 text-primary" />
+        <div className="flex size-10 items-center justify-center rounded-lg bg-muted">
+          <FileSpreadsheet className="size-5 text-green-600" />
         </div>
-        <BoutonSupprimer p={p} supprimer={supprimer} />
+        <BoutonSupprimer p={p} onClick={onSupprimer} />
       </div>
       <div className="min-w-0">
         <Titre p={p} />
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className={cn('inline-flex rounded-md px-2 py-0.5 text-xs font-medium ring-1', teinte(p.code_affaire))}>
-          Affaire {p.code_affaire}
-        </span>
+        <Badge variant="secondary" className="font-normal">Affaire {p.code_affaire}</Badge>
         {afficherEtat && <Etat p={p} />}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

@@ -143,6 +143,9 @@ def test_site_exige_connexion(site):
     x = appel(site + "/api/projets/liste-excel", jeton=j_ali)
     feuille = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x["contenu"])))["Projets"]
     assert feuille["A1"].value == "Affaire" and feuille.max_row == x["nombre"] + 1
+    cles = [p["cle"] for p in appel(site + "/api/projets", jeton=j_ali)["projets"]]
+    x = appel(site + "/api/projets/liste-excel", "POST", {"cles": cles[:1] + ["inconnue"]}, j_ali)
+    assert x["nombre"] == min(1, len(cles))
     # Profil : son nom, et son mot de passe seulement avec l'actuel.
     assert appel(site + "/api/moi", "PUT", {"nom": "Ali B."}, j_ali)["nom"] == "Ali B."
     with pytest.raises(urllib.error.HTTPError) as e:
