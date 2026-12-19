@@ -22,6 +22,7 @@ import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { comparerCnd, etatCnd, lireCnd, suivreCnd } from '@/lib/api';
+import { lireRapportNavigateur } from '@/lib/cndNavigateur';
 import { cn } from '@/lib/utils';
 
 const RESULTATS = {
@@ -45,32 +46,60 @@ export default function Controle() {
     etatCnd().then(setEtat).catch((e) => setErreur(e.message));
   }, []);
 
-  // Suivi de la lecture : une requête par seconde tant qu'elle n'est pas finie.
+  // Fin de lecture (serveur ou navigateur) : repères lus et projet du rapport.
+  function terminer(l) {
+    const lus = l.pages.flatMap((p) => p.reperes);
+    setControles(lus);
+    if (l.erreur) toast.error('Lecture interrompue', { description: l.erreur });
+    else toast.success('Rapport lu', { description: `${lus.length} repères contrôlés sur ${l.total} pages` });
+    if (l.projet && etat?.projets.some((x) => x.code === l.projet)) setProjet(l.projet);
+  }
+
+  // Lecture par le serveur : une requête par seconde tant qu'elle n'est pas finie.
   useEffect(() => {
-    if (!lecture || lecture.fini) return undefined;
+    if (!lecture || lecture.fini || lecture.navigateur) return undefined;
     const t = setTimeout(async () => {
       try {
         const l = await suivreCnd(lecture.id);
         setLecture(l);
-        if (l.fini) {
-          const lus = l.pages.flatMap((p) => p.reperes);
-          setControles(lus);
-          if (l.erreur) toast.error('Lecture interrompue', { description: l.erreur });
-          else toast.success('Rapport lu', { description: `${lus.length} repères contrôlés sur ${l.total} pages` });
-          const connu = etat?.projets.some((x) => x.code === l.projet);
-          if (l.projet && connu) setProjet(l.projet);
-        }
+        if (l.fini) terminer(l);
       } catch (e) {
         setLecture((x) => ({ ...x, fini: true, erreur: e.message }));
       }
     }, 1000);
     return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lecture, etat]);
+
+  /** Lecture dans le navigateur (site sans OCR serveur) : pdf.js + Tesseract.js. */
+  async function lireDansNavigateur(fichier) {
+    let l = { navigateur: true, nom: fichier.name, page: 0, total: 0, fini: false, erreur: '', pages: [], etape: 'Préparation…' };
+    setLecture(l);
+    try {
+      const r = await lireRapportNavigateur(fichier, (page, i, total) => {
+        l = { ...l, page: i, total, pages: [...l.pages, page], etape: '' };
+        setLecture(l);
+      });
+      l = { ...l, ...r, fini: true };
+    } catch (e) {
+      l = { ...l, fini: true, erreur: e.message || String(e) };
+    }
+    setLecture(l);
+    terminer(l);
+  }
 
   async function deposer(fichier) {
     setErreur('');
     setResultat(null);
     setControles([]);
+    if (!/\.pdf$/i.test(fichier.name)) {
+      setErreur('Déposez le rapport de contrôle en PDF.');
+      return;
+    }
+    if (etat?.ocr === false) {
+      lireDansNavigateur(fichier);
+      return;
+    }
     try {
       setLecture(await lireCnd(fichier));
     } catch (e) {
@@ -116,12 +145,12 @@ export default function Controle() {
             <CardTitle className="text-base">1. Rapport de contrôle</CardTitle>
             <CardDescription>
               {etat?.ocr === false
-                ? "La lecture des PDF scannés n'est disponible que dans l'application de bureau : saisissez les repères contrôlés."
+                ? 'PDF scanné : les pages sont lues dans votre navigateur par reconnaissance de texte. Gardez cet onglet ouvert pendant la lecture.'
                 : 'PDF scanné : les pages sont lues par reconnaissance de texte (environ 10 s par page).'}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            {etat?.ocr !== false && <DepotPdf onFichier={deposer} desactive={lecture && !lecture.fini} />}
+            {etat && <DepotPdf onFichier={deposer} desactive={lecture && !lecture.fini} />}
             {lecture && <SuiviLecture lecture={lecture} />}
           </CardContent>
         </Card>
@@ -217,7 +246,7 @@ function SuiviLecture({ lecture }) {
         )}
         <span className="min-w-0 flex-1 truncate font-medium">{lecture.nom}</span>
         <span className="text-xs text-muted-foreground">
-          page {lecture.page}/{lecture.total} · {nb} repère{nb > 1 ? 's' : ''}
+          {lecture.etape || `page ${lecture.page}/${lecture.total}`} · {nb} repère{nb > 1 ? 's' : ''}
         </span>
       </div>
       {!lecture.fini && <Progress value={pct} className="h-1.5" />}

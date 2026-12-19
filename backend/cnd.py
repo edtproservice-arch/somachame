@@ -18,6 +18,7 @@ sans les préfixes projet / OF : « 164-BD5-4 » et « 2685-164-BD5-4 » donnent
 from __future__ import annotations
 
 import io
+import os
 import re
 from collections import Counter
 from dataclasses import asdict, dataclass, field
@@ -30,6 +31,8 @@ _OCR = None
 
 
 def ocr_disponible() -> bool:
+    if os.environ.get("SOMACHAME_OCR") == "0":  # force la lecture dans le navigateur
+        return False
     try:
         import rapidocr_onnxruntime  # noqa: F401
         return True

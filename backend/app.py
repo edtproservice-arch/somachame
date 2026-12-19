@@ -34,6 +34,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import mimetypes
 import threading
 import time
 import uuid
@@ -53,6 +54,9 @@ from traitement import CATEGORIES, ErreurOF, RefArticle, _formes_profil, _norm, 
 
 # Vercel refuse un corps de requête de plus de 4,5 Mo ; un OF en fait ~100 Ko.
 TAILLE_MAX = 4 * 1024 * 1024
+
+# Le worker de pdf.js est un module .mjs : il doit être servi en JavaScript.
+mimetypes.add_type("text/javascript", ".mjs")
 
 app = FastAPI(title="SOMACHAME — Convertisseur OF")
 # Application de bureau : l'interface (origine tauri) appelle le moteur local.
