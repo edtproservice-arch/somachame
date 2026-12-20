@@ -219,6 +219,12 @@ class Stockage:
             l["en_attente"] = not self.en_ligne and (l["synchronise_le"] or "") < l["modifie_le"]
         return lignes
 
+    def projet(self, cle: str) -> dict | None:
+        """Informations d'un projet enregistré (sans ses fichiers), ou None."""
+        with self.engine.connect() as c:
+            l = c.execute(select(*[projets.c[n] for n in META]).where(projets.c.cle == cle)).first()
+        return dict(l._mapping) if l else None
+
     def fichier(self, cle: str, quoi: str) -> tuple[str, bytes] | None:
         nom, blob = FICHIERS[quoi]
         with self.engine.connect() as c:

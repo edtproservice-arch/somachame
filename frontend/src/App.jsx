@@ -1,3 +1,13 @@
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -96,6 +106,23 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
   const [vue, setVue] = useState('projets'); // page d'accueil : les projets
   // Références saisies pour les profils absents de REF : { profil: référence }
   const [refsSaisies, setRefsSaisies] = useState({});
+  // Projet déjà enregistré : { existant, nom, repondre } en attente de « écraser ou non »
+  const [question, setQuestion] = useState(null);
+
+  /** Convertit ; si le projet existe déjà, demande s'il faut l'écraser.
+   *  Renvoie null si l'utilisateur annule. */
+  async function convertirAvecAccord(options) {
+    try {
+      return await convertir(options);
+    } catch (e) {
+      if (!e.existant) throw e;
+      const choix = await new Promise((repondre) =>
+        setQuestion({ existant: e.existant, nom: options.fichier.name, repondre }),
+      );
+      setQuestion(null);
+      return choix ? convertir({ ...options, ecraser: choix }) : null;
+    }
+  }
 
 
   async function lancerLot() {
@@ -107,7 +134,11 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
     for (let i = 0; i < file.length; i++) {
       setLot((l) => l.map((x, j) => (j === i ? { ...x, etat: 'encours' } : x)));
       try {
-        const r = await convertir({ fichier: file[i].fichier, refsManuelles: {} });
+        const r = await convertirAvecAccord({ fichier: file[i].fichier, refsManuelles: {} });
+        if (!r) {
+          setLot((l) => l.map((x, j) => (j === i ? { ...x, etat: 'erreur', erreur: 'Annulé : projet existant conservé.' } : x)));
+          continue;
+        }
         ok += 1;
         setLot((l) => l.map((x, j) => (j === i ? { ...x, etat: 'ok', resultat: r } : x)));
       } catch (e) {
@@ -135,7 +166,10 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
     setEnCours(true);
     setErreur('');
     try {
-      const r = await convertir({ fichier, refsManuelles });
+      // Même OF reconverti (références complétées) : on garde le choix déjà fait.
+      const deja = resultat?.projet?.enregistre ? 'oui' : resultat?.projet?.conserve ? 'non' : '';
+      const r = await convertirAvecAccord({ fichier, refsManuelles, ecraser: deja });
+      if (!r) return;
       setResultat(r);
       setRefsSaisies(refsManuelles);
       const ou = r.projet?.base === 'en_ligne' ? 'en ligne' : 'sur ce poste';
@@ -149,7 +183,9 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
         toast.success('Canevas générés', {
           description: r.projet?.enregistre
             ? `Projet ${r.projet.cle} enregistré ${ou} · ${r.duree_ms} ms`
-            : `Traitement Python en ${r.duree_ms} ms`,
+            : r.projet?.conserve
+              ? `Projet ${r.projet.cle} existant conservé (non écrasé) · canevas à télécharger`
+              : `Traitement Python en ${r.duree_ms} ms`,
         });
     } catch (e) {
       setErreur(e.message);
@@ -170,6 +206,7 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
   return (
     <div className="min-h-screen bg-background">
       <Toaster position="top-right" />
+      <QuestionEcraser question={question} />
       <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-6">
           {/* Logo 530 × 147 : toujours une hauteur avec w-auto, jamais une largeur imposée. */}
@@ -727,3 +764,55 @@ function Sortie({ titre, icone: Icone, sortie, compteurs }) {
   );
 }
 
+
+/** Fenêtre « Le projet existe déjà : écraser ? ». */
+function QuestionEcraser({ question }) {
+  // Garde le contenu pendant l'animation de fermeture (question repasse à null).
+  const dernier = useRef(null);
+  if (question) dernier.current = question;
+  const q = dernier.current;
+  const e = q?.existant;
+  const quand = e?.modifie_le
+    ? new Date(e.modifie_le).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
+    : '';
+  return (
+    <AlertDialog open={!!question} onOpenChange={(o) => !o && question?.repondre(null)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Le projet OF {e?.num_of} existe déjà</AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="space-y-2">
+              <p>
+                <span className="font-medium text-foreground">{e?.cle}</span> · Affaire {e?.code_affaire}
+                {e?.revision ? ` · Rév. ${e.revision}` : ''}
+                {e?.designation ? ` · ${e.designation}` : ''}
+              </p>
+              <p>
+                Enregistré le {quand}
+                {e?.auteur_nom || e?.auteur ? ` par ${e.auteur_nom || e.auteur}` : ''}.
+              </p>
+              <p>
+                <span className="font-medium text-foreground">Écraser</span> remplace l'OF et ses canevas
+                enregistrés, pour tout le monde. <span className="font-medium text-foreground">Ne pas écraser</span>{' '}
+                garde le projet existant : les canevas de « {q?.nom} » sont générés pour le téléchargement,
+                sans être enregistrés.
+              </p>
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel onClick={() => question?.repondre(null)}>Annuler</AlertDialogCancel>
+          <Button variant="outline" onClick={() => question?.repondre('non')}>
+            Ne pas écraser
+          </Button>
+          <AlertDialogAction
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            onClick={() => question?.repondre('oui')}
+          >
+            Écraser
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

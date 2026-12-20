@@ -375,7 +375,8 @@ def test_modifier_reference_du_canevas(site):
 
     def convertir():
         limite = "----essai"
-        corps = (f'--{limite}\r\nContent-Disposition: form-data; name="fichier"; filename="of198.xlsx"\r\n'
+        corps = (f'--{limite}\r\nContent-Disposition: form-data; name="ecraser"\r\n\r\noui\r\n'
+                 f'--{limite}\r\nContent-Disposition: form-data; name="fichier"; filename="of198.xlsx"\r\n'
                  f"Content-Type: application/octet-stream\r\n\r\n").encode() + OF.read_bytes() + f"\r\n--{limite}--\r\n".encode()
         req = urllib.request.Request(site + "/api/convertir", corps, method="POST", headers={
             "Content-Type": f"multipart/form-data; boundary={limite}", "Authorization": f"Bearer {j}"})
@@ -393,3 +394,41 @@ def test_modifier_reference_du_canevas(site):
     x = appel(site + "/api/references/canevas/retablir", "POST", {"original": "HEA0100"}, j)
     assert (x["ref"], x["modifiee"]) == ("HEA0100", False)
     assert "[HEA0100]" in {c.value for c in convertir()["DEBITAGE NOMENC"]["H"] if c.value}
+
+
+def test_projet_existant_ecraser_ou_non(site):
+    """Reconvertir un OF déjà enregistré : refus (409) avec le projet existant ;
+    « non » garde le projet sans l'écraser ; « oui » le remplace."""
+    if not OF.exists():
+        pytest.skip("OF 198 absent")
+    j = _jeton(site)
+
+    def convertir(ecraser=""):
+        limite = "----essai"
+        corps = (f'--{limite}\r\nContent-Disposition: form-data; name="ecraser"\r\n\r\n{ecraser}\r\n'
+                 f'--{limite}\r\nContent-Disposition: form-data; name="fichier"; filename="of198.xlsx"\r\n'
+                 f"Content-Type: application/octet-stream\r\n\r\n").encode() + OF.read_bytes() + f"\r\n--{limite}--\r\n".encode()
+        req = urllib.request.Request(site + "/api/convertir", corps, method="POST", headers={
+            "Content-Type": f"multipart/form-data; boundary={limite}", "Authorization": f"Bearer {j}"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return json.load(r)
+
+    premier = convertir()
+    assert premier["projet"]["enregistre"]
+    date1 = appel(site + "/api/projets", jeton=j)["projets"][0]["modifie_le"]
+
+    with pytest.raises(urllib.error.HTTPError) as e:
+        convertir()
+    assert e.value.code == 409
+    d = json.load(e.value)["detail"]
+    assert d["existant"]["cle"] == premier["projet"]["cle"] and d["existant"]["auteur"] == "admin"
+    assert "existe déjà" in d["message"]
+
+    non = convertir("non")
+    assert non["projet"]["conserve"] and not non["projet"]["enregistre"] and non["nomenclature"]["contenu"]
+    assert appel(site + "/api/projets", jeton=j)["projets"][0]["modifie_le"] == date1
+
+    time.sleep(1.1)
+    oui = convertir("oui")
+    assert oui["projet"]["enregistre"]
+    assert appel(site + "/api/projets", jeton=j)["projets"][0]["modifie_le"] > date1

@@ -251,6 +251,7 @@ async def convertir(
     source: str = Form(""),
     categorie: str = Form(""),
     refs_manuelles: str = Form(""),  # JSON {profil: référence} saisi pour les profils absents de REF
+    ecraser: str = Form(""),  # projet déjà enregistré : « oui » le remplace, « non » le garde ; vide = demander
     u: dict = Depends(utilisateur),
 ):
     if not (fichier.filename or "").lower().endswith((".xlsx", ".xlsm")):
@@ -274,6 +275,17 @@ async def convertir(
         raise HTTPException(422, str(e)) from e
     duree = time.perf_counter() - debut
 
+    # Projet déjà enregistré (même affaire, OF et révision) : on demande avant de l'écraser.
+    cle = STOCKAGE.cle_de(r.parametres.code_projet, r.parametres.source, r.of.revision)
+    existant = STOCKAGE.projet(cle) if ecraser not in ("oui", "non") else None
+    if existant:
+        e = _avec_noms([existant])[0]
+        raise HTTPException(409, {
+            "message": f"Le projet {cle} (OF {e['num_of']}) existe déjà.",
+            "existant": {k: e.get(k) for k in ("cle", "code_affaire", "num_of", "revision", "designation",
+                                                "client", "modifie_le", "auteur", "auteur_nom")},
+        })
+
     # Références saisies : enregistrées en base pour toutes les conversions suivantes.
     refs_enregistrees = []
     for a in r.refs_saisies:
@@ -283,15 +295,18 @@ async def convertir(
         except Exception:  # noqa: BLE001
             pass
 
-    projet = {"enregistre": False, "base": STOCKAGE.type}
-    try:
-        projet["cle"] = STOCKAGE.enregistrer(r, fichier.filename or "OF.xlsx", contenu, manuelles,
-                                             poste="site" if SERVEUR else None, auteur=u["identifiant"])
-        projet["enregistre"] = True
-        if SYNCHRO:
-            SYNCHRO.reveiller()
-    except Exception as e:  # noqa: BLE001 — la conversion reste utilisable
-        projet["erreur"] = f"Projet non enregistré : {e}"
+    projet = {"enregistre": False, "base": STOCKAGE.type, "cle": cle}
+    if ecraser == "non" and STOCKAGE.projet(cle):
+        projet["conserve"] = True  # le projet existant est gardé tel quel
+    else:
+        try:
+            projet["cle"] = STOCKAGE.enregistrer(r, fichier.filename or "OF.xlsx", contenu, manuelles,
+                                                 poste="site" if SERVEUR else None, auteur=u["identifiant"])
+            projet["enregistre"] = True
+            if SYNCHRO:
+                SYNCHRO.reveiller()
+        except Exception as e:  # noqa: BLE001 — la conversion reste utilisable
+            projet["erreur"] = f"Projet non enregistré : {e}"
 
     of = r.of
     return {

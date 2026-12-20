@@ -41,13 +41,18 @@ export function preparer() {
 async function erreurDe(reponse) {
   try {
     const corps = await reponse.json();
-    return corps.detail || `Erreur ${reponse.status}`;
+    const d = corps.detail;
+    return (d && typeof d === 'object' ? d.message : d) || `Erreur ${reponse.status}`;
   } catch {
     return `Le serveur Python ne répond pas (erreur ${reponse.status}). Est-il démarré ?`;
   }
 }
 
-export async function convertir({ fichier, codeProjet, source, categorie, refsManuelles }) {
+/**
+ * Projet déjà enregistré (même affaire, OF, révision) et `ecraser` vide : l'erreur
+ * levée porte `existant` (le projet en base) ; on rappelle avec ecraser « oui » ou « non ».
+ */
+export async function convertir({ fichier, codeProjet, source, categorie, refsManuelles, ecraser = '' }) {
   const donnees = new FormData();
   donnees.append('fichier', fichier);
   donnees.append('code_projet', codeProjet ?? '');
@@ -55,6 +60,7 @@ export async function convertir({ fichier, codeProjet, source, categorie, refsMa
   donnees.append('categorie', categorie ?? '');
   // Références saisies pour les profils absents de REF : { profil: référence }
   donnees.append('refs_manuelles', JSON.stringify(refsManuelles ?? {}));
+  donnees.append('ecraser', ecraser);
   const adresse = await base();
   let reponse;
   try {
@@ -63,6 +69,10 @@ export async function convertir({ fichier, codeProjet, source, categorie, refsMa
     throw new Error('Le serveur Python est injoignable. Lancez-le puis réessayez.');
   }
   if (reponse.status === 401) sessionExpiree();
+  if (reponse.status === 409) {
+    const { detail } = await reponse.json();
+    throw Object.assign(new Error(detail.message), { existant: detail.existant });
+  }
   if (!reponse.ok) throw new Error(await erreurDe(reponse));
   return reponse.json();
 }
