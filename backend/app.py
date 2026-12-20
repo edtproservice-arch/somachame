@@ -473,7 +473,7 @@ def exporter(cle: str, _: dict = Depends(utilisateur)):
 
 def _sortie(nom: str, contenu: bytes, quoi: str) -> dict:
     """Fichier à télécharger. Canevas dont une feuille d'import dépasse 100 lignes :
-    « parties » (deux fichiers partie 1 / partie 2) ; « contenu » reste le fichier entier."""
+    « parties » (fichiers de 100 lignes au plus) ; « contenu » reste le fichier entier."""
     d = {"nom": nom, "contenu": base64.b64encode(contenu).decode("ascii")}
     if quoi in FEUILLES_A_SCINDER:
         parties = scinder(contenu, quoi)

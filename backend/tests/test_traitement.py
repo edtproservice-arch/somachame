@@ -195,10 +195,17 @@ def test_reference_saisie_ajoutee_a_ref():
     assert [c.value for c in ws[n + 2]] == ["MA-REF", "HEA100", "S275JR"]
 
 
+def _lignes_tableau(wb, nom):
+    ws = wb[nom]
+    fin = int("".join(ch for ch in next(iter(ws.tables.values())).ref.split(":")[1] if ch.isdigit()))
+    return [v for v in ([c.value for c in row] for row in ws.iter_rows(min_row=2, max_row=fin, max_col=11))
+            if any(x not in (None, "") for x in v)]
+
+
 def test_scinder_au_dela_de_100_lignes():
-    """Une feuille d'import de plus de 100 lignes : le canevas est livré en deux
-    fichiers, la feuille partagée moitié/moitié sans couper une nomenclature ;
-    les autres feuilles d'import restent entières dans la partie 1."""
+    """Une feuille d'import de plus de 100 lignes : le canevas est livré en parties
+    de 100 lignes au plus, sans couper une nomenclature ; les autres feuilles
+    d'import restent entières dans la partie 1."""
     import io as _io
     import openpyxl as _xl
     of = Path("D:/SOMACHAME/Ordre de fabrication  OF;0198-Rev 00.xlsx")
@@ -208,18 +215,31 @@ def test_scinder_au_dela_de_100_lignes():
     assert traitement.scinder(r.produit, "produit") == [r.produit]  # 82 lignes au plus : un seul fichier
     p1, p2 = (_xl.load_workbook(_io.BytesIO(b)) for b in traitement.scinder(r.nomenclature, "nomenclature"))
     entier = _xl.load_workbook(_io.BytesIO(r.nomenclature))
-
-    def lignes(wb, nom):
-        ws = wb[nom]
-        ref = next(iter(ws.tables.values())).ref
-        fin = int("".join(ch for ch in ref.split(":")[1] if ch.isdigit()))
-        return [[c.value for c in row] for row in ws.iter_rows(min_row=2, max_row=fin, max_col=11)
-                if any(v not in (None, "") for v in row[:11] and [c.value for c in row])]
-
-    a, b, tout = (lignes(w, "ASSEMBLAGE NOMENC") for w in (p1, p2, entier))
+    a, b, tout = (_lignes_tableau(w, "ASSEMBLAGE NOMENC") for w in (p1, p2, entier))
     assert len(tout) == 124 and a + b == tout and abs(len(a) - len(b)) <= 4
     assert b[0][4]  # la partie 2 commence par un produit (colonne Produit remplie)
-    assert lignes(p1, "DEBITAGE NOMENC") == lignes(entier, "DEBITAGE NOMENC")
-    assert lignes(p2, "DEBITAGE NOMENC") == []
+    assert _lignes_tableau(p1, "DEBITAGE NOMENC") == _lignes_tableau(entier, "DEBITAGE NOMENC")
+    assert _lignes_tableau(p2, "DEBITAGE NOMENC") == []
     assert p2["DEBITAGE NOMENC"]["M2"].value == "OF 198"  # cellules hors tableau gardées
     assert traitement.noms_parties("CANVA X.xlsx", 2) == ["CANVA X - partie 1.xlsx", "CANVA X - partie 2.xlsx"]
+
+
+def test_parties_de_100_lignes_au_plus():
+    """OF de test (107 assemblages, 347 pièces) : 4 parties par canevas, aucune
+    feuille d'import au-delà de 100 lignes, toutes les lignes présentes une fois."""
+    import io as _io
+    import openpyxl as _xl
+    of = Path("D:/SOMACHAME/Ordre de fabrication OF;0198 TEST plus de 100 lignes.xlsx")
+    if not of.exists():
+        pytest.skip("OF de test absent")
+    r = traitement.traiter(of.read_bytes())
+    for quoi, contenu in (("produit", r.produit), ("nomenclature", r.nomenclature)):
+        parties = [_xl.load_workbook(_io.BytesIO(b)) for b in traitement.scinder(contenu, quoi)]
+        entier = _xl.load_workbook(_io.BytesIO(contenu))
+        assert len(parties) == 4
+        for nom in traitement.FEUILLES_A_SCINDER[quoi]:
+            morceaux = [_lignes_tableau(w, nom) for w in parties]
+            assert all(len(m) <= 100 for m in morceaux), (nom, [len(m) for m in morceaux])
+            assert sum(morceaux, []) == _lignes_tableau(entier, nom)
+            if nom == "ASSEMBLAGE NOMENC":
+                assert all(m[0][4] for m in morceaux if m)  # chaque partie commence par un produit

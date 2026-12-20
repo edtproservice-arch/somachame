@@ -706,7 +706,7 @@ function Sortie({ titre, icone: Icone, sortie, compteurs }) {
             <CardDescription className="truncate" title={sortie.nom}>{sortie.nom}</CardDescription>
             {sortie.parties?.length > 1 && (
               <p className="mt-1 text-xs text-muted-foreground">
-                Plus de 100 lignes : livré en {sortie.parties.length} fichiers (partie 1 et partie 2).
+                Plus de 100 lignes : livré en {sortie.parties.length} fichiers de 100 lignes au plus (partie 1 à {sortie.parties.length}).
               </p>
             )}
           </div>

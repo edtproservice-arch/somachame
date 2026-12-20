@@ -80,8 +80,8 @@ export async function categories() {
 const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 /**
- * Télécharge un canevas. S'il est livré en deux parties (une feuille d'import
- * dépasse 100 lignes), les deux fichiers sont téléchargés l'un après l'autre.
+ * Télécharge un canevas. S'il est livré en plusieurs parties (une feuille d'import
+ * dépasse 100 lignes), les fichiers sont téléchargés l'un après l'autre.
  * Renvoie les chemins (bureau) ou noms enregistrés.
  */
 export async function telechargerSortie(sortie) {

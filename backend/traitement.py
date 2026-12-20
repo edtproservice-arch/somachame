@@ -835,7 +835,7 @@ if __name__ == "__main__":
         print("⚠", a)
 
 
-# ───────────────────── Découpe en deux parties (> 100 lignes) ─────────────────────
+# ───────────────────── Découpe en parties de 100 lignes au plus ─────────────────────
 FEUILLES_A_SCINDER = {
     "produit": ["débitage IMPORT", "Assem IMPORT", "Soude IMPORT", "Finition IMPORT", "Peint IMPORT"],
     "nomenclature": ["DEBITAGE NOMENC", "ASSEMBLAGE NOMENC", "NOMENC SOUDAGE", "NOMENC FINITION", "NOMENC PEINTURE"],
@@ -843,21 +843,28 @@ FEUILLES_A_SCINDER = {
 SEUIL_LIGNES = 100
 
 
-def _point_de_coupe(ws, t, r0: int, n: int) -> int:
-    """Nombre de lignes de données gardées dans la partie 1 : la moitié, avancée
-    jusqu'au début d'un produit (une nomenclature ne doit pas être coupée)."""
+def _tranches(ws, t, r0: int, n: int) -> list[tuple[int, int]]:
+    """Découpe les n lignes de données en tranches [debut, fin[ de SEUIL_LIGNES lignes
+    au plus, de tailles proches. Une nomenclature n'est pas coupée : chaque tranche
+    commence au début d'un produit (colonne « Produit » remplie)."""
+    if n <= SEUIL_LIGNES:
+        return [(0, n)]
     c0, _, c1, _ = range_boundaries(t.ref)
-    entetes = {_texte(ws.cell(r0, c).value): c for c in range(c0, c1 + 1)}
-    col = entetes.get("Produit")
-    k = (n + 1) // 2
-    if col is None:
-        return k
-    debut = lambda i: ws.cell(r0 + 1 + i, col).value not in (None, "")  # noqa: E731
-    for d in range(n):
-        for i in (k + d, k - d):
-            if 0 < i < n and debut(i):
-                return i
-    return k
+    col = {_texte(ws.cell(r0, c).value): c for c in range(c0, c1 + 1)}.get("Produit")
+    debut = (lambda i: ws.cell(r0 + 1 + i, col).value not in (None, "")) if col else (lambda i: True)
+    nombre = -(-n // SEUIL_LIGNES)
+    tranches, s = [], 0
+    while s < n:
+        reste = max(nombre - len(tranches), 1)
+        fin = min(s + -(-(n - s) // reste), s + SEUIL_LIGNES, n)
+        if fin < n:
+            f = fin
+            while f > s + 1 and not debut(f):
+                f -= 1
+            fin = f if debut(f) and f > s else fin  # produit de plus de 100 lignes : coupé quand même
+        tranches.append((s, fin))
+        s = fin
+    return tranches
 
 
 def _garder_lignes(ws, t, debut: int, fin: int) -> None:
@@ -882,28 +889,30 @@ def _garder_lignes(ws, t, debut: int, fin: int) -> None:
 
 
 def scinder(contenu: bytes, quoi: str) -> list[bytes]:
-    """Canevas en une ou deux parties : si une de ses feuilles d'import dépasse
-    100 lignes, deux fichiers ; ces feuilles-là sont partagées moitié/moitié, les
-    autres feuilles d'import restent entières dans la partie 1 (vides dans la 2)."""
+    """Canevas en une ou plusieurs parties : si une de ses feuilles d'import dépasse
+    100 lignes, elle est découpée en parties de 100 lignes au plus (de tailles
+    proches) ; les feuilles d'import plus courtes restent entières dans la partie 1
+    et n'ont que leur en-tête dans les suivantes."""
     feuilles = FEUILLES_A_SCINDER[quoi]
     wb = load_workbook(io.BytesIO(contenu))
-    tailles = {}
+    decoupes = {}
     for nom in feuilles:
         if nom in wb.sheetnames and wb[nom].tables:
-            t = next(iter(wb[nom].tables.values()))
-            _, r0, _, r1 = range_boundaries(t.ref)
-            tailles[nom] = r1 - r0
-    if not any(n > SEUIL_LIGNES for n in tailles.values()):
-        return [contenu]
-    parties = []
-    for partie in (1, 2):
-        wb = load_workbook(io.BytesIO(contenu))
-        for nom, n in tailles.items():
             ws = wb[nom]
             t = next(iter(ws.tables.values()))
-            _, r0, _, _ = range_boundaries(t.ref)
-            k = _point_de_coupe(ws, t, r0, n) if n > SEUIL_LIGNES else n
-            _garder_lignes(ws, t, *((0, k) if partie == 1 else (k, n)))
+            _, r0, _, r1 = range_boundaries(t.ref)
+            decoupes[nom] = _tranches(ws, t, r0, r1 - r0)
+    nombre = max((len(d) for d in decoupes.values()), default=1)
+    if nombre == 1:
+        return [contenu]
+    parties = []
+    for partie in range(nombre):
+        wb = load_workbook(io.BytesIO(contenu))
+        for nom, tranches in decoupes.items():
+            ws = wb[nom]
+            t = next(iter(ws.tables.values()))
+            vide = (tranches[-1][1], tranches[-1][1])
+            _garder_lignes(ws, t, *(tranches[partie] if partie < len(tranches) else vide))
         flux = io.BytesIO()
         wb.save(flux)
         parties.append(flux.getvalue())
