@@ -22,6 +22,7 @@ import {
   KeyRound,
   Library,
   Loader2,
+  Menu,
   RotateCcw,
   ShieldCheck,
   Upload,
@@ -45,6 +46,13 @@ import { cn } from '@/lib/utils';
 import Profil from '@/Profil';
 import Projets from '@/Projets';
 import References from '@/References';
+
+const PAGES = [
+  ['projets', 'Projets', FolderOpen],
+  ['convertir', 'Convertir', Workflow],
+  ['references', 'Références', Library],
+  ['controle', 'Contrôle CND', ShieldCheck],
+];
 
 /** Session : page de connexion tant que personne n'est connecté. */
 export default function App() {
@@ -207,49 +215,9 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
     <div className="min-h-screen bg-background">
       <Toaster position="top-right" />
       <QuestionEcraser question={question} />
-      <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-6">
-          {/* Logo 530 × 147 : toujours une hauteur avec w-auto, jamais une largeur imposée. */}
-          <img src="/logo_somachame.png" alt="SOMACHAME" className="h-8 w-auto" />
-          <Separator orientation="vertical" className="hidden h-6 md:block" />
-          <p className="hidden text-sm text-muted-foreground md:block">Convertisseur d'Ordre de Fabrication</p>
-          <nav className="ml-auto flex items-center gap-1">
-            {[
-              ['projets', 'Projets', FolderOpen],
-              ['convertir', 'Convertir', Workflow],
-              ['references', 'Références', Library],
-              ['controle', 'Contrôle CND', ShieldCheck],
-            ].map(([id, libelle, Icone]) => (
-              <Button
-                key={id}
-                size="sm"
-                variant={vue === id ? 'secondary' : 'ghost'}
-                onClick={() => setVue(id)}
-                aria-current={vue === id ? 'page' : undefined}
-              >
-                <Icone /> {libelle}
-              </Button>
-            ))}
-          </nav>
-          <Separator orientation="vertical" className="h-6" />
-          {utilisateur.base === 'poste' && <IndicateurSynchro />}
-          <button
-            type="button"
-            onClick={() => setVue('profil')}
-            title={`${utilisateur.nom} — mon profil`}
-            aria-label="Mon profil"
-            aria-current={vue === 'profil' ? 'page' : undefined}
-            className={cn(
-              'rounded-full outline-none transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-              vue === 'profil' && 'ring-2 ring-primary ring-offset-2',
-            )}
-          >
-            <Avatar nom={utilisateur.nom} />
-          </button>
-        </div>
-      </header>
+      <BarreNavigation utilisateur={utilisateur} vue={vue} setVue={setVue} />
 
-      <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         {vue === 'projets' ? (
           <Projets onImporter={() => setVue('convertir')} />
         ) : vue === 'controle' ? (
@@ -814,5 +782,113 @@ function QuestionEcraser({ question }) {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+/** Barre fixe : pages en ligne à partir de md, menu déroulant en dessous. */
+function BarreNavigation({ utilisateur, vue, setVue }) {
+  const [ouvert, setOuvert] = useState(false);
+  const barre = useRef(null);
+  const boutonMenu = useRef(null);
+
+  // Menu ouvert : fermé par Échap, un clic ailleurs ou le passage en grand écran.
+  useEffect(() => {
+    if (!ouvert) return undefined;
+    const touche = (e) => {
+      if (e.key !== 'Escape') return;
+      setOuvert(false);
+      boutonMenu.current?.focus();
+    };
+    const dehors = (e) => !barre.current?.contains(e.target) && setOuvert(false);
+    const large = window.matchMedia('(min-width: 768px)');
+    const fermer = () => setOuvert(false);
+    document.addEventListener('keydown', touche);
+    document.addEventListener('pointerdown', dehors);
+    large.addEventListener('change', fermer);
+    return () => {
+      document.removeEventListener('keydown', touche);
+      document.removeEventListener('pointerdown', dehors);
+      large.removeEventListener('change', fermer);
+    };
+  }, [ouvert]);
+
+  function aller(id) {
+    setVue(id);
+    setOuvert(false);
+  }
+
+  return (
+    <header
+      ref={barre}
+      className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
+    >
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:px-6">
+        {/* Logo 530 × 147 : toujours une hauteur avec w-auto, jamais une largeur imposée. */}
+        <img src="/logo_somachame.png" alt="SOMACHAME" className="h-7 w-auto shrink-0 sm:h-8" />
+        <Separator orientation="vertical" className="hidden h-6 lg:block" />
+        <p className="hidden truncate text-sm text-muted-foreground lg:block">Convertisseur d'Ordre de Fabrication</p>
+        <nav aria-label="Navigation principale" className="ml-auto hidden items-center gap-1 md:flex">
+          {PAGES.map(([id, libelle, Icone]) => (
+            <Button
+              key={id}
+              size="sm"
+              variant={vue === id ? 'secondary' : 'ghost'}
+              onClick={() => aller(id)}
+              aria-current={vue === id ? 'page' : undefined}
+            >
+              <Icone /> {libelle}
+            </Button>
+          ))}
+        </nav>
+        <Separator orientation="vertical" className="hidden h-6 md:block" />
+        <div className="ml-auto flex shrink-0 items-center gap-3 md:ml-0">
+          {utilisateur.base === 'poste' && <IndicateurSynchro />}
+          <button
+            type="button"
+            onClick={() => aller('profil')}
+            title={`${utilisateur.nom} — mon profil`}
+            aria-label="Mon profil"
+            aria-current={vue === 'profil' ? 'page' : undefined}
+            className={cn(
+              'rounded-full outline-none transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+              vue === 'profil' && 'ring-2 ring-primary ring-offset-2',
+            )}
+          >
+            <Avatar nom={utilisateur.nom} />
+          </button>
+          <Button
+            ref={boutonMenu}
+            size="icon"
+            variant="ghost"
+            className="size-10 md:hidden"
+            onClick={() => setOuvert((o) => !o)}
+            aria-expanded={ouvert}
+            aria-controls="menu-navigation"
+            aria-label={ouvert ? 'Fermer le menu' : 'Ouvrir le menu'}
+          >
+            {ouvert ? <X /> : <Menu />}
+          </Button>
+        </div>
+      </div>
+      {ouvert && (
+        <nav
+          id="menu-navigation"
+          aria-label="Navigation principale"
+          className="absolute inset-x-0 top-full border-b bg-background p-2 shadow-md md:hidden"
+        >
+          {PAGES.map(([id, libelle, Icone]) => (
+            <Button
+              key={id}
+              variant={vue === id ? 'secondary' : 'ghost'}
+              className="h-11 w-full justify-start gap-3 px-3"
+              onClick={() => aller(id)}
+              aria-current={vue === id ? 'page' : undefined}
+            >
+              <Icone /> {libelle}
+            </Button>
+          ))}
+        </nav>
+      )}
+    </header>
   );
 }
