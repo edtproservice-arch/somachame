@@ -16,7 +16,7 @@ const ROLES = { admin: 'Administrateur', utilisateur: 'Utilisateur' };
 /** Page « Profil » : identité, nom affiché, mot de passe, déconnexion. */
 export default function Profil({ utilisateur, onMisAJour, onDeconnexion }) {
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="w-full space-y-6">
       <Card>
         <CardContent className="flex flex-wrap items-center gap-5 pt-6">
           <Avatar nom={utilisateur.nom} className="size-16 text-xl" />

@@ -217,7 +217,7 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
       <QuestionEcraser question={question} />
       <BarreNavigation utilisateur={utilisateur} vue={vue} setVue={setVue} />
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      <main className="w-full space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         {vue === 'projets' ? (
           <Projets onImporter={() => setVue('convertir')} />
         ) : vue === 'controle' ? (
@@ -822,7 +822,7 @@ function BarreNavigation({ utilisateur, vue, setVue }) {
       ref={barre}
       className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
     >
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:px-6">
+      <div className="flex h-14 w-full items-center gap-3 px-4 sm:px-6">
         {/* Logo 530 × 147 : toujours une hauteur avec w-auto, jamais une largeur imposée. */}
         <img src="/logo_somachame.png" alt="SOMACHAME" className="h-7 w-auto shrink-0 sm:h-8" />
         <Separator orientation="vertical" className="hidden h-6 lg:block" />

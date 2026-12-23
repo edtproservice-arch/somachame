@@ -577,7 +577,7 @@ function LigneProjet({ p, afficherEtat, onSupprimer, onCompleter }) {
           <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
             <FileSpreadsheet className="size-5 text-green-600" />
           </div>
-          <div className="min-w-0 max-w-72">
+          <div className="min-w-0 max-w-72 2xl:max-w-xl">
             <Titre p={p} />
             <EtatRefs p={p} onCompleter={onCompleter} />
           </div>
