@@ -139,6 +139,11 @@ class DonneesOF:
     assemblage: list[Ligne] = field(default_factory=list)
     debitage: list[Ligne] = field(default_factory=list)
 
+    @property
+    def sans_assemblage(self) -> bool:
+        """OF avec seulement Liste Expédition et Liste Débitage."""
+        return not self.assemblage
+
 
 def _feuille(wb, *prefixes):
     for ws in wb.worksheets:
@@ -269,6 +274,10 @@ def lire_of(contenu: bytes) -> DonneesOF:
         ("debitage", ("liste debitage", "liste de debit"), "Liste Débitage"),
     ):
         ws = _feuille(wb, *prefixes)
+        if attr == "assemblage" and (ws is None or ws.sheet_state != "visible"):
+            # OF sans assemblage. Une feuille masquée compte comme absente : elle garde
+            # souvent les lignes d'un ancien OF (ex. OF 398, repères 55-…).
+            continue
         if ws is None:
             manquantes.append(nom)
         else:
@@ -475,6 +484,23 @@ def _liste_in_put(lignes: list[Ligne], avec_qualite: bool):
     return [[l.repere, l.profil, l.qte, l.long, l.surface, l.poids, l.pds_tot, l.designation] for l in lignes]
 
 
+# OF qui n'a que Liste Expédition et Liste Débitage : seules feuilles livrées.
+# (Feuil1, masquée, porte la liste déroulante des catégories de Peint IMPORT.)
+FEUILLES_SANS_ASSEMBLAGE = {
+    "produit": ["debitage IN PUT", "Peint IMPORT", "Feuil1"],
+    "nomenclature": ["DEBITAGE NOMENC", "NOMENC PEINTURE"],
+}
+
+
+def _garder_feuilles(wb, noms: list[str]) -> None:
+    for ws in list(wb.worksheets):
+        if ws.title not in noms:
+            wb.remove(ws)
+    if "Feuil1" in wb.sheetnames:
+        wb["Feuil1"].sheet_state = "hidden"
+    wb.active = 0
+
+
 def construire_canva_produit(of: DonneesOF, p: Parametres) -> tuple[bytes, dict]:
     wb = load_workbook(CANEVAS_PRODUIT)
     projet = _nombre(p.code_projet)
@@ -533,7 +559,9 @@ def construire_canva_produit(of: DonneesOF, p: Parametres) -> tuple[bytes, dict]
             dv.add(f"O2:O{len(lignes) + 1}")
         compte[prefixe] = len(lignes)
 
-
+    if of.sans_assemblage:
+        _garder_feuilles(wb, FEUILLES_SANS_ASSEMBLAGE["produit"])
+        compte = {"Débitage": len(of.debitage), "P/": len(of.expedition)}
     return _octets(wb), compte
 
 
@@ -757,6 +785,19 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
     # unique) : colonne C = colonne B de DEBITAGE NOMENC (« code/2-Débitage »).
     for ligne in peinture[nb_kl:]:
         ligne[2] = f"{code}/2-Débitage"
+    if of.sans_assemblage:
+        # Pas d'étape intermédiaire : la pièce débitée (D/) est peinte directement (P/).
+        peinture = [
+            [code, f"{code}/2-Débitage", f"{code}/6-Peinture", source, "P/" + l.repere, l.qte,
+             f"Unité(P/{l.repere})", "D/" + l.repere, l.qte, f"Unité(D/{l.repere})", "PEINTURE"]
+            for l in of.expedition
+        ]
+        absents = [l.repere for l in of.expedition if l.repere not in deb_set]
+        if absents:
+            alertes.append(
+                f"{len(absents)} repère(s) d'expédition absent(s) de la liste de débitage : "
+                + ", ".join(absents[:8]) + ("…" if len(absents) > 8 else "")
+            )
     _ecrire_table(ws, "Tableau6", entetes_std, peinture)
 
     compte = {
@@ -772,6 +813,9 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
     # l'application (celles enregistrées en base, puis celles saisies ici).
     _modifier_ref(wb["REF"], modifiees or {})
     _ajouter_a_ref(wb["REF"], [a for a in (ajoutees or []) if _norm(a.designation) not in saisies] + list(saisies.values()))
+    if of.sans_assemblage:
+        _garder_feuilles(wb, FEUILLES_SANS_ASSEMBLAGE["nomenclature"])
+        compte = {"debitage": len(nomenc_deb), "peinture": len(peinture)}
     return _octets(wb), compte, alertes, refs_manquantes, list(saisies.values())
 
 

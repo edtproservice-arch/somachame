@@ -316,6 +316,7 @@ async def convertir(
             "num_of": of.num_of, "revision": of.revision, "designation": of.designation,
             "date": of.date, "num_plans": of.num_plans, "dessinateur": of.dessinateur,
             "nb_expedition": len(of.expedition), "nb_assemblage": len(of.assemblage),
+            "sans_assemblage": of.sans_assemblage,
             "nb_debitage": len(of.debitage),
         },
         "refs_enregistrees": refs_enregistrees,

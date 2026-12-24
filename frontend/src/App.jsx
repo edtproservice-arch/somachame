@@ -508,8 +508,13 @@ function Resultat({ r, refsSaisies, enCours, onAppliquer }) {
           <div>
             <CardTitle className="text-base">2. OF lu et réorganisé</CardTitle>
             <CardDescription>
-              {of.nb_debitage} pièces de débitage · {r.nomenclature.compte.assemblages} assemblages · traité en {r.duree_ms} ms
+              {of.nb_debitage} pièces de débitage · {of.sans_assemblage ? `${of.nb_expedition} repères expédiés` : `${r.nomenclature.compte.assemblages} assemblages`} · traité en {r.duree_ms} ms
             </CardDescription>
+            {of.sans_assemblage && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                OF sans Liste Assemblage (absente, vide ou masquée) : canevas limités au débitage et à la peinture.
+              </p>
+            )}
           </div>
         </CardHeader>
         <CardContent>
@@ -563,7 +568,7 @@ function Resultat({ r, refsSaisies, enCours, onAppliquer }) {
             ['Soudage', r.nomenclature.compte.soudage],
             ['Finition', r.nomenclature.compte.finition],
             ['Peinture', r.nomenclature.compte.peinture],
-          ]}
+          ].filter(([, v]) => v !== undefined)}
         />
       </div>
     </div>

@@ -243,3 +243,31 @@ def test_parties_de_100_lignes_au_plus():
             assert sum(morceaux, []) == _lignes_tableau(entier, nom)
             if nom == "ASSEMBLAGE NOMENC":
                 assert all(m[0][4] for m in morceaux if m)  # chaque partie commence par un produit
+
+
+@pytest.mark.parametrize("cas", ["masquee", "absente"])
+def test_of_sans_liste_assemblage(cas):
+    """OF avec seulement Liste Expédition et Liste Débitage : canevas réduits. Une
+    Liste Assemblage masquée (restes d'un ancien OF) est ignorée comme si elle manquait."""
+    of = Path("D:/SOMACHAME/Ordre de fabrication  OF;0198-Rev 00.xlsx")
+    if not of.exists():
+        pytest.skip("OF 198 absent")
+    wb = load_workbook(of, data_only=True)
+    if cas == "masquee":
+        wb["Liste Assemblage"].sheet_state = "hidden"
+    else:
+        wb.remove(wb["Liste Assemblage"])
+    flux = io.BytesIO()
+    wb.save(flux)
+    r = traiter(flux.getvalue())
+    assert r.of.sans_assemblage
+    prod, nom = (load_workbook(io.BytesIO(b)) for b in (r.produit, r.nomenclature))
+    assert [w.title for w in prod if w.sheet_state == "visible"] == ["debitage IN PUT", "Peint IMPORT"]
+    assert nom.sheetnames == ["DEBITAGE NOMENC", "NOMENC PEINTURE"]
+    assert prod["Peint IMPORT"].data_validations.dataValidation  # liste des catégories gardée
+    peinture = _lignes_tableau(nom, "NOMENC PEINTURE")
+    assert [l[4] for l in peinture] == ["P/" + l.repere for l in r.of.expedition]
+    assert all(l[7] == "D/" + l[4][2:] and l[1].endswith("/2-Débitage") and l[2].endswith("/6-Peinture")
+               for l in peinture)  # la pièce débitée est peinte directement
+    # Ici des repères expédiés sont des assemblages, absents du débitage : signalé.
+    assert any("absent(s) de la liste de débitage" in a for a in r.alertes)
