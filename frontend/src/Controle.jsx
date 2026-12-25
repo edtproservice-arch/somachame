@@ -4,24 +4,38 @@ import {
   CheckCircle2,
   ChevronDown,
   FileScan,
+  History,
   Loader2,
   Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
+  Trash2,
   Upload,
   X,
   XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { Avatar } from '@/components/avatar';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { comparerCnd, etatCnd, lireCnd, suivreCnd } from '@/lib/api';
+import { comparerCnd, etatCnd, lireCnd, listerControles, ouvrirControle, suivreCnd, supprimerControle } from '@/lib/api';
 import { lireRapportNavigateur } from '@/lib/cndNavigateur';
 import { cn } from '@/lib/utils';
 
@@ -41,10 +55,54 @@ export default function Controle() {
   const [resultat, setResultat] = useState(null);
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState('');
+  const [ident, setIdent] = useState(null);           // contrôle enregistré affiché
+  const [historique, setHistorique] = useState([]);
+
+  const rafraichir = () => listerControles().then(setHistorique).catch((e) => setErreur(e.message));
 
   useEffect(() => {
     etatCnd().then(setEtat).catch((e) => setErreur(e.message));
+    rafraichir();
   }, []);
+
+  function nouveau() {
+    setErreur('');
+    setLecture(null);
+    setControles([]);
+    setProjet('');
+    setResultat(null);
+    setIdent(null);
+  }
+
+  /** Rouvre un contrôle enregistré, avec son résultat du jour de la comparaison. */
+  async function ouvrir(id) {
+    try {
+      const c = await ouvrirControle(id);
+      setErreur('');
+      setLecture(c.nom_rapport ? {
+        nom: c.nom_rapport, page: c.pages, total: c.pages, fini: true, erreur: '',
+        pages: [{ reperes: c.controles }], projet: c.projet_lu, projet_libelle: c.projet_libelle,
+      } : null);
+      setControles(c.controles);
+      setProjet(c.projet);
+      setResultat(c.resultat);
+      setIdent(c.id);
+      setTimeout(() => document.getElementById('resultat-cnd')?.scrollIntoView({ behavior: 'smooth' }), 50);
+    } catch (e) {
+      toast.error('Ouverture impossible', { description: e.message });
+    }
+  }
+
+  async function supprimer(id) {
+    try {
+      await supprimerControle(id);
+      if (id === ident) nouveau();
+      toast.success('Contrôle supprimé');
+    } catch (e) {
+      toast.error('Suppression impossible', { description: e.message });
+    }
+    rafraichir();
+  }
 
   // Fin de lecture (serveur ou navigateur) : repères lus et projet du rapport.
   function terminer(l) {
@@ -92,6 +150,7 @@ export default function Controle() {
     setErreur('');
     setResultat(null);
     setControles([]);
+    setIdent(null);
     if (!/\.pdf$/i.test(fichier.name)) {
       setErreur('Déposez le rapport de contrôle en PDF.');
       return;
@@ -110,7 +169,18 @@ export default function Controle() {
   async function comparer() {
     setEnCours(true);
     try {
-      setResultat(await comparerCnd({ projet, controles, projet_lu: lecture?.projet || '' }));
+      const { enregistrement, ...r } = await comparerCnd({
+        id: ident, projet, controles, projet_lu: lecture?.projet || '', projet_libelle: lecture?.projet_libelle || '',
+        nom_rapport: lecture?.nom || '', pages: lecture?.total || 0,
+      });
+      setResultat(r);
+      if (enregistrement.id) {
+        setIdent(enregistrement.id);
+        toast.success(enregistrement.id === ident ? 'Contrôle mis à jour' : 'Contrôle enregistré');
+        rafraichir();
+      } else {
+        toast.error('Contrôle non enregistré', { description: enregistrement.erreur });
+      }
     } catch (e) {
       toast.error('Comparaison impossible', { description: e.message });
     } finally {
@@ -123,12 +193,19 @@ export default function Controle() {
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Contrôle CND</h1>
-        <p className="text-sm text-muted-foreground">
-          Déposez un rapport de contrôle (VT, ressuage, magnétoscopie) : ses repères sont comparés aux pièces des OF
-          enregistrés du même projet.
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight">Contrôle CND</h1>
+          <p className="text-sm text-muted-foreground">
+            Déposez un rapport de contrôle (VT, ressuage, magnétoscopie) : ses repères sont comparés aux pièces des OF
+            enregistrés du même projet. Chaque comparaison est enregistrée.
+          </p>
+        </div>
+        {(lecture || controles.length > 0 || resultat) && (
+          <Button variant="outline" size="sm" className="shrink-0" onClick={nouveau} disabled={lecture && !lecture.fini}>
+            <RotateCcw /> Nouveau contrôle
+          </Button>
+        )}
       </div>
 
       {erreur && (
@@ -138,6 +215,14 @@ export default function Controle() {
           <AlertDescription>{erreur}</AlertDescription>
         </Alert>
       )}
+
+      <Historique
+        liste={historique}
+        ouvert={ident}
+        bloque={enCours || (lecture && !lecture.fini)}
+        onOuvrir={ouvrir}
+        onSupprimer={supprimer}
+      />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Card>
@@ -188,8 +273,112 @@ export default function Controle() {
         </Button>
       </div>
 
-      {resultat && <Resultat r={resultat} />}
+      {resultat && <div id="resultat-cnd" className="scroll-mt-20"><Resultat r={resultat} /></div>}
     </div>
+  );
+}
+
+const dateHeure = (iso) =>
+  iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+const NB_RECENTS = 5;
+
+/** Contrôles enregistrés : rouvrir ou supprimer. */
+function Historique({ liste, ouvert, bloque, onOuvrir, onSupprimer }) {
+  const [tout, setTout] = useState(false);
+  const [aSupprimer, setASupprimer] = useState(null);
+  if (!liste.length) return null;
+  const visibles = tout ? liste : liste.slice(0, NB_RECENTS);
+  const nom = (c) => c.nom_rapport || 'Repères saisis à la main';
+  return (
+    <Card>
+      <CardHeader className="space-y-1">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <History className="size-4 text-muted-foreground" /> Contrôles enregistrés ({liste.length})
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="overflow-x-auto rounded-lg border">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50 text-left text-xs uppercase tracking-wider text-muted-foreground">
+              <tr>
+                <th className="px-3 py-2.5 font-medium">Rapport</th>
+                <th className="px-3 py-2.5 font-medium">Projet</th>
+                <th className="px-3 py-2.5 font-medium">Repères</th>
+                <th className="px-3 py-2.5 font-medium">Poids</th>
+                <th className="px-3 py-2.5 font-medium">Enregistré</th>
+                <th className="px-3 py-2.5" />
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {visibles.map((c) => (
+                <tr key={c.id} className={cn('hover:bg-muted/30', c.id === ouvert && 'bg-primary/5')}>
+                  <td className="px-3 py-2.5">
+                    <p className="max-w-72 truncate font-medium" title={nom(c)}>{nom(c)}</p>
+                    {c.en_attente && <p className="text-xs text-warning">en attente d'envoi</p>}
+                  </td>
+                  <td className="px-3 py-2.5">{c.projet}</td>
+                  <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{c.resume.trouves}/{c.resume.reperes} trouvés</td>
+                  <td className="whitespace-nowrap px-3 py-2.5">
+                    <span
+                      className={cn('rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums',
+                        c.resume.atteint ? 'bg-primary/10 text-primary' : 'bg-destructive/10 text-destructive')}
+                      title={`${kg(c.resume.controle)} sur ${kg(c.resume.total)}`}
+                    >
+                      {(c.resume.taux * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} % ·{' '}
+                      {c.resume.atteint ? 'atteint' : 'insuffisant'}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5">
+                    <p className="text-muted-foreground">{dateHeure(c.modifie_le)}</p>
+                    {c.auteur_nom && (
+                      <p className="mt-1 flex items-center gap-1.5 text-xs">
+                        <Avatar nom={c.auteur_nom} className="size-5 text-[9px]" /> {c.auteur_nom}
+                      </p>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <div className="flex justify-end gap-1">
+                      <Button size="sm" variant="outline" disabled={bloque} onClick={() => onOuvrir(c.id)}>Ouvrir</Button>
+                      <Button
+                        size="icon" variant="ghost" className="size-8 text-muted-foreground hover:text-destructive"
+                        disabled={bloque} onClick={() => setASupprimer(c)} aria-label={`Supprimer le contrôle ${nom(c)}`}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {liste.length > NB_RECENTS && (
+          <Button variant="ghost" size="sm" onClick={() => setTout((v) => !v)}>
+            {tout ? 'Afficher les plus récents' : `Tout afficher (${liste.length})`}
+          </Button>
+        )}
+      </CardContent>
+      <AlertDialog open={!!aSupprimer} onOpenChange={(o) => !o && setASupprimer(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer ce contrôle ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {aSupprimer && `${nom(aSupprimer)} · projet ${aSupprimer.projet}`} sera supprimé pour tout le monde. Les OF
+              du projet ne changent pas.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => onSupprimer(aSupprimer.id)}
+              className={buttonVariants({ variant: 'destructive' })}
+            >
+              Supprimer
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Card>
   );
 }
 

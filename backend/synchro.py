@@ -122,6 +122,19 @@ class Synchro:
                 for cle, r in refs_distantes.items():
                     if locales.get(cle, "") < r["modifie_le"]:
                         self.s.importer_reference(r, synchronise=True)
+                # Contrôles CND : le plus récent gagne, suppressions comprises.
+                distants = self._appel("GET", "/api/cnd/controles/versions")
+                for ident in self.s.controles_a_envoyer():
+                    d = self.s.exporter_controle(ident)
+                    if distants.get(ident, "") < d["modifie_le"]:
+                        self._appel("POST", "/api/cnd/controles/importer", d)
+                    self.s.marquer_controle_envoye(ident, d["modifie_le"])
+                locaux = self.s.versions_controles()
+                for ident, version in distants.items():
+                    if locaux.get(ident, "") < version:
+                        d = self._appel("GET", f"/api/cnd/controles/{ident}/exporter")
+                        if d:
+                            self.s.importer_controle(d, synchronise=True)
                 self.etat.update(en_ligne=True, erreur="")
             except urllib.error.HTTPError as e:
                 detail = ""

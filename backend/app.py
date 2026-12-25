@@ -828,7 +828,7 @@ def suivre_cnd(ident: str, _: dict = Depends(utilisateur)):
 
 
 @app.post("/api/cnd/comparer")
-def comparer_cnd(d: dict = Body(...), _: dict = Depends(utilisateur)):
+def comparer_cnd(d: dict = Body(...), u: dict = Depends(utilisateur)):
     projet = str(d.get("projet") or "").strip()
     controles = [c for c in d.get("controles") or [] if str(c.get("repere") or "").strip()]
     if not projet:
@@ -843,7 +843,67 @@ def comparer_cnd(d: dict = Body(...), _: dict = Depends(utilisateur)):
     projet_lu = str(d.get("projet_lu") or "").strip()
     resultat["projet_lu"] = projet_lu
     resultat["projet_coherent"] = not projet_lu or projet_lu == projet
-    return resultat
+
+    # Chaque comparaison est enregistrée ; refaite sur le même contrôle, elle le met à jour.
+    par_cle = {l["cle"]: l["statut"] for l in resultat["lignes"]}
+    p = resultat["poids_resume"]
+    enregistrement = {"id": None, "erreur": ""}
+    try:
+        enregistrement["id"] = STOCKAGE.enregistrer_controle(
+            str(d.get("id") or "") or None, u["identifiant"],
+            projet=projet, projet_lu=projet_lu, projet_libelle=str(d.get("projet_libelle") or ""),
+            nom_rapport=str(d.get("nom_rapport") or ""), pages=int(d.get("pages") or 0),
+            controles=controles, resultat=resultat,
+            resume={"reperes": len(par_cle), "trouves": sum(s == "trouve" for s in par_cle.values()),
+                    **{k: p[k] for k in ("taux", "seuil", "atteint", "controle", "total")}})
+        if SYNCHRO:
+            SYNCHRO.reveiller()
+    except Exception as e:  # noqa: BLE001 — la comparaison reste affichée même si la base ne répond pas
+        enregistrement["erreur"] = str(e)
+    return {**resultat, "enregistrement": enregistrement}
+
+
+@app.get("/api/cnd/controles")
+def lister_controles(_: dict = Depends(utilisateur)):
+    return _avec_noms(STOCKAGE.controles())
+
+
+@app.get("/api/cnd/controles/versions")
+def versions_controles(_: dict = Depends(utilisateur)):
+    return STOCKAGE.versions_controles()
+
+
+@app.post("/api/cnd/controles/importer")
+def importer_controle(d: dict = Body(...), _: dict = Depends(utilisateur)):
+    try:
+        return {"applique": STOCKAGE.importer_controle(d)}
+    except (ValueError, KeyError, TypeError) as e:
+        raise HTTPException(400, f"Contrôle illisible : {e}") from e
+
+
+@app.get("/api/cnd/controles/{ident}")
+def ouvrir_controle(ident: str, _: dict = Depends(utilisateur)):
+    d = STOCKAGE.controle(ident)
+    if d is None:
+        raise HTTPException(404, "Contrôle introuvable.")
+    return _avec_noms([d])[0]
+
+
+@app.get("/api/cnd/controles/{ident}/exporter")
+def exporter_controle(ident: str, _: dict = Depends(utilisateur)):
+    d = STOCKAGE.exporter_controle(ident)
+    if d is None:
+        raise HTTPException(404, "Contrôle introuvable.")
+    return d
+
+
+@app.delete("/api/cnd/controles/{ident}")
+def supprimer_controle(ident: str, _: dict = Depends(utilisateur)):
+    if not STOCKAGE.supprimer_controle(ident):
+        raise HTTPException(404, "Contrôle introuvable.")
+    if SYNCHRO:
+        SYNCHRO.reveiller()
+    return {"supprime": True}
 
 
 @app.get("/api/synchro")

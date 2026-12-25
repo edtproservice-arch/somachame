@@ -432,3 +432,55 @@ def test_projet_existant_ecraser_ou_non(site):
     oui = convertir("oui")
     assert oui["projet"]["enregistre"]
     assert appel(site + "/api/projets", jeton=j)["projets"][0]["modifie_le"] > date1
+
+
+def test_controles_cnd_enregistres_et_synchronises(tmp_path, site):
+    """Chaque comparaison CND est enregistrée, rouvrable, mise à jour si on la refait,
+    et circule entre les postes et le site, suppression comprise."""
+    j = _jeton(site)
+    r = _resultat()
+    poste = Stockage(f"sqlite:///{(tmp_path / 'a.db').as_posix()}")
+    poste.enregistrer(r, "OF198.xlsx", OF.read_bytes(), {})
+    sy = Synchro(poste, site)
+    sy.definir_jeton(j)
+    assert sy.passage()["en_ligne"]
+
+    corps = {"projet": "2678", "projet_lu": "2678", "projet_libelle": "2678 JESA", "nom_rapport": "CND.pdf",
+             "pages": 4, "controles": [{"repere": "PR1", "type": "VT"}, {"repere": "PR99", "type": "VT"}]}
+    x = appel(site + "/api/cnd/comparer", "POST", corps, j)
+    ident = x["enregistrement"]["id"]
+    assert ident and not x["enregistrement"]["erreur"]
+    [c] = appel(site + "/api/cnd/controles", jeton=j)
+    assert (c["id"], c["nom_rapport"], c["auteur"], c["resume"]["reperes"], c["resume"]["trouves"]) == (
+        ident, "CND.pdf", "admin", 2, 1)
+    d = appel(site + f"/api/cnd/controles/{ident}", jeton=j)
+    assert d["controles"] == corps["controles"]
+    assert d["resultat"] == {k: v for k, v in x.items() if k != "enregistrement"}
+
+    # Le poste le récupère ; refait avec un repère de plus, il est mis à jour partout.
+    assert sy.passage()["en_ligne"] and poste.controle(ident)["resultat"] == d["resultat"]
+    corps["controles"].append({"repere": "B1", "type": "VT"})
+    x2 = appel(site + "/api/cnd/comparer", "POST", {**corps, "id": ident}, j)
+    assert x2["enregistrement"]["id"] == ident and len(appel(site + "/api/cnd/controles", jeton=j)) == 1
+    assert sy.passage()["en_ligne"] and len(poste.controle(ident)["controles"]) == 3
+    # Même contrôle comparé à un autre projet : un nouvel enregistrement.
+    x3 = appel(site + "/api/cnd/comparer", "POST", {**corps, "id": ident, "projet": "9999"}, j)
+    assert x3["enregistrement"]["id"] not in (None, ident)
+
+    # Créé hors ligne sur le poste : envoyé au passage suivant.
+    local = poste.enregistrer_controle(
+        None, "admin", projet="2678", projet_lu="", projet_libelle="", nom_rapport="", pages=0,
+        controles=corps["controles"], resultat=d["resultat"], resume=c["resume"])
+    assert next(k for k in poste.controles() if k["id"] == local)["en_attente"]
+    assert sy.passage()["en_ligne"]
+    assert not any(k["en_attente"] for k in poste.controles())
+    assert {k["id"] for k in appel(site + "/api/cnd/controles", jeton=j)} == {
+        ident, local, x3["enregistrement"]["id"]}
+
+    # Suppressions : du poste vers le site, et du site vers le poste.
+    assert poste.supprimer_controle(local)
+    appel(site + f"/api/cnd/controles/{ident}", "DELETE", jeton=j)
+    assert sy.passage()["en_ligne"]
+    reste = [x3["enregistrement"]["id"]]
+    assert [k["id"] for k in appel(site + "/api/cnd/controles", jeton=j)] == reste
+    assert [k["id"] for k in poste.controles()] == reste

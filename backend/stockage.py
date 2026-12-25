@@ -20,6 +20,7 @@ import re
 import os
 import socket
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -75,6 +76,25 @@ references = Table(
     Column("auteur", String(60)),
     Column("modifie_le", String(32), index=True),
     Column("supprime", Integer, default=0),  # 1 = retirée (gardée pour propager la suppression)
+    Column("synchronise_le", String(32)),  # poste seulement
+)
+
+# Contrôles CND : une ligne par comparaison d'un rapport avec un projet.
+controles_cnd = Table(
+    "controles_cnd", meta,
+    Column("id", String(40), primary_key=True),
+    Column("projet", String(40), index=True),
+    Column("projet_lu", String(40)),       # projet indiqué par le rapport
+    Column("projet_libelle", Text),
+    Column("nom_rapport", Text),           # nom du PDF, vide = repères saisis à la main
+    Column("pages", Integer),
+    Column("controles", Text),             # JSON : repères contrôlés (lus, corrigés, saisis)
+    Column("resultat", Text),              # JSON : résultat de la comparaison, tel qu'affiché ce jour-là
+    Column("resume", Text),                # JSON : chiffres de la liste (taux, poids, repères)
+    Column("auteur", String(60)),
+    Column("cree_le", String(32)),
+    Column("modifie_le", String(32), index=True),
+    Column("supprime", Integer, default=0),  # 1 = supprimé (gardé, vidé, pour propager la suppression)
     Column("synchronise_le", String(32)),  # poste seulement
 )
 
@@ -358,6 +378,97 @@ class Stockage:
     def marquer_reference_envoyee(self, cle: str, modifie_le: str) -> None:
         with self.engine.begin() as c:
             c.execute(update(references).where(references.c.cle == cle).values(synchronise_le=modifie_le))
+
+    # ── Contrôles CND ──────────────────────────────────────────────────────
+
+    CHAMPS_CND = [c.name for c in controles_cnd.columns if c.name != "synchronise_le"]
+    JSON_CND = ("controles", "resultat", "resume")
+
+    def enregistrer_controle(self, ident: str | None, auteur: str, **champs) -> str:
+        """Enregistre un contrôle. Avec l'ident d'un contrôle du même projet : le met à
+        jour (il garde son auteur et sa date de création) ; sinon en crée un nouveau."""
+        quand = maintenant()
+        for k in self.JSON_CND:
+            champs[k] = json.dumps(champs[k], ensure_ascii=False)
+        with self.engine.begin() as c:
+            if ident and c.execute(update(controles_cnd).where(
+                    controles_cnd.c.id == ident, controles_cnd.c.projet == champs["projet"],
+                    controles_cnd.c.supprime == 0).values(modifie_le=quand, synchronise_le=None, **champs)).rowcount:
+                return ident
+            ident = uuid.uuid4().hex
+            c.execute(insert(controles_cnd).values(
+                id=ident, auteur=auteur, cree_le=quand, modifie_le=quand, supprime=0, **champs))
+        return ident
+
+    def controles(self) -> list[dict]:
+        """Contrôles enregistrés, du plus récent au plus ancien (sans le détail)."""
+        noms = [n for n in self.CHAMPS_CND if n not in ("controles", "resultat", "supprime")]
+        q = select(*[controles_cnd.c[n] for n in noms], controles_cnd.c.synchronise_le).where(
+            controles_cnd.c.supprime == 0).order_by(controles_cnd.c.modifie_le.desc())
+        with self.engine.connect() as c:
+            lignes = [dict(l._mapping) for l in c.execute(q)]
+        for l in lignes:
+            l["resume"] = json.loads(l["resume"] or "{}")
+            l["en_attente"] = not self.en_ligne and (l.pop("synchronise_le") or "") < l["modifie_le"]
+        return lignes
+
+    def exporter_controle(self, ident: str) -> dict | None:
+        """La ligne complète, supprimée ou non (synchronisation)."""
+        with self.engine.connect() as c:
+            l = c.execute(select(*[controles_cnd.c[n] for n in self.CHAMPS_CND]).where(
+                controles_cnd.c.id == ident)).first()
+        return dict(l._mapping) if l else None
+
+    def controle(self, ident: str) -> dict | None:
+        """Un contrôle enregistré avec ses repères et son résultat."""
+        d = self.exporter_controle(ident)
+        if not d or d.pop("supprime"):
+            return None
+        for k in self.JSON_CND:
+            d[k] = json.loads(d[k] or "null")
+        return d
+
+    def supprimer_controle(self, ident: str) -> bool:
+        """Supprime un contrôle ; une ligne vidée reste pour propager la suppression."""
+        with self.engine.begin() as c:
+            return c.execute(update(controles_cnd).where(
+                controles_cnd.c.id == ident, controles_cnd.c.supprime == 0).values(
+                supprime=1, controles=None, resultat=None, resume=None,
+                modifie_le=maintenant(), synchronise_le=None)).rowcount > 0
+
+    def versions_controles(self) -> dict[str, str]:
+        with self.engine.connect() as c:
+            return dict(tuple(l) for l in c.execute(select(controles_cnd.c.id, controles_cnd.c.modifie_le)))
+
+    def importer_controle(self, d: dict, synchronise: bool = False) -> bool:
+        """Copie un contrôle venu de l'autre base s'il est plus récent."""
+        ligne = {n: d.get(n) for n in self.CHAMPS_CND}
+        if not ligne["id"] or not ligne["modifie_le"]:
+            raise ValueError("contrôle incomplet")
+        ligne["supprime"] = 1 if ligne["supprime"] else 0
+        if not ligne["supprime"]:
+            for k in self.JSON_CND:
+                json.loads(ligne[k])  # refusé si illisible
+        ligne["synchronise_le"] = ligne["modifie_le"] if synchronise else None
+        with self.engine.begin() as c:
+            actuel = c.execute(select(controles_cnd.c.modifie_le).where(controles_cnd.c.id == ligne["id"])).first()
+            if actuel and actuel[0] >= ligne["modifie_le"]:
+                return False
+            if actuel:
+                c.execute(update(controles_cnd).where(controles_cnd.c.id == ligne["id"]).values(**ligne))
+            else:
+                c.execute(insert(controles_cnd).values(**ligne))
+        return True
+
+    def controles_a_envoyer(self) -> list[str]:
+        q = select(controles_cnd.c.id).where(or_(
+            controles_cnd.c.synchronise_le.is_(None), controles_cnd.c.synchronise_le < controles_cnd.c.modifie_le))
+        with self.engine.connect() as c:
+            return [l[0] for l in c.execute(q)]
+
+    def marquer_controle_envoye(self, ident: str, modifie_le: str) -> None:
+        with self.engine.begin() as c:
+            c.execute(update(controles_cnd).where(controles_cnd.c.id == ident).values(synchronise_le=modifie_le))
 
     # ── Réglages du poste ──────────────────────────────────────────────────
 

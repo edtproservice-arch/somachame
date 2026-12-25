@@ -232,3 +232,7 @@ export async function lireCnd(fichier) {
 export const suivreCnd = (id) => appel(`/api/cnd/lire/${id}`);
 export const comparerCnd = (corps) =>
   appel('/api/cnd/comparer', { method: 'POST', body: JSON.stringify(corps) });
+/** Contrôles CND enregistrés (chaque comparaison l'est automatiquement). */
+export const listerControles = () => appel('/api/cnd/controles');
+export const ouvrirControle = (id) => appel(`/api/cnd/controles/${id}`);
+export const supprimerControle = (id) => appel(`/api/cnd/controles/${id}`, { method: 'DELETE' });
