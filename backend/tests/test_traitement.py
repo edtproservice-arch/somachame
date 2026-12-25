@@ -10,7 +10,7 @@ from openpyxl import Workbook, load_workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from traitement import ErreurOF, Ligne, RefArticle, composant_debitage, traiter  # noqa: E402
+from traitement import ErreurOF, Ligne, RefArticle, composant_debitage, scinder, traiter  # noqa: E402
 
 REFS = [
     RefArticle("HEA0100", "HEA100", "S275JR"),
@@ -271,3 +271,26 @@ def test_of_sans_liste_assemblage(cas):
                for l in peinture)  # la pièce débitée est peinte directement
     # Ici des repères expédiés sont des assemblages, absents du débitage : signalé.
     assert any("absent(s) de la liste de débitage" in a for a in r.alertes)
+
+
+def test_scinder_of_sans_liste_assemblage():
+    """Canevas réduits : aucune feuille d'aucune partie ne dépasse 100 lignes, et
+    chaque ligne est livrée une seule fois, dans l'ordre."""
+    of = Path("D:/SOMACHAME/Ordre de fabrication OF;0198 TEST plus de 100 lignes.xlsx")
+    if not of.exists():
+        pytest.skip("OF de test absent")
+    wb = load_workbook(of, data_only=True)
+    wb["Liste Assemblage"].sheet_state = "hidden"
+    flux = io.BytesIO()
+    wb.save(flux)
+    r = traiter(flux.getvalue())
+    for quoi, feuilles in (("produit", ["debitage IN PUT", "Peint IMPORT"]),
+                           ("nomenclature", ["DEBITAGE NOMENC", "NOMENC PEINTURE"])):
+        entier = load_workbook(io.BytesIO(getattr(r, quoi)))
+        parties = [load_workbook(io.BytesIO(p)) for p in scinder(getattr(r, quoi), quoi)]
+        assert len(parties) == 4  # 347 lignes de débitage
+        for nom in feuilles:
+            lignes = [[tuple(l) for l in _lignes_tableau(w, nom) if any(v not in (None, "") for v in l)]
+                      for w in parties]
+            assert max(map(len, lignes)) <= 100
+            assert [l for p in lignes for l in p] == [tuple(l) for l in _lignes_tableau(entier, nom)]

@@ -937,8 +937,12 @@ def scinder(contenu: bytes, quoi: str) -> list[bytes]:
     100 lignes, elle est découpée en parties de 100 lignes au plus (de tailles
     proches) ; les feuilles d'import plus courtes restent entières dans la partie 1
     et n'ont que leur en-tête dans les suivantes."""
-    feuilles = FEUILLES_A_SCINDER[quoi]
+    feuilles = list(FEUILLES_A_SCINDER[quoi])
     wb = load_workbook(io.BytesIO(contenu))
+    if quoi == "produit" and "débitage IMPORT" not in wb.sheetnames:
+        # OF sans assemblage : debitage IN PUT est livrée à la place de débitage IMPORT,
+        # elle suit donc la même limite.
+        feuilles.append("debitage IN PUT")
     decoupes = {}
     for nom in feuilles:
         if nom in wb.sheetnames and wb[nom].tables:
