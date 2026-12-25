@@ -20,6 +20,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import connexion_windows  # noqa: E402,F401 — connexions gardées ouvertes
 import traitement  # noqa: E402
 from comptes import Comptes  # noqa: E402
 from stockage import Stockage  # noqa: E402
@@ -48,7 +51,8 @@ def _demarrer(dossier, **env_sup):
     for v in ("DATABASE_URL", "POSTGRES_URL", "SOMACHAME_DB_URL"):
         env.pop(v, None)
     proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app:app", "--port", str(port), "--log-level", "warning"],
+        [sys.executable, "-c", "import sys; sys.path[:0] = ['.', 'tests']; import connexion_windows, uvicorn; "
+                               f"uvicorn.run('app:app', port={port}, log_level='warning')"],
         cwd=BACKEND, env=env,
     )
     url = f"http://127.0.0.1:{port}"
@@ -359,7 +363,7 @@ def test_of_incomplet_puis_complete(site):
 
 def test_modifier_reference_du_canevas(site):
     """Une ligne de la feuille REF du canevas modifiée dans l'application sert aux
-    conversions et remplace la ligne d'origine dans la feuille REF générée ;
+    conversions à la place de la ligne d'origine ;
     « rétablir » remet la valeur d'origine."""
     if not OF.exists():
         pytest.skip("OF 198 absent")
@@ -388,8 +392,7 @@ def test_modifier_reference_du_canevas(site):
     wb = convertir()
     composants = {c.value for c in wb["DEBITAGE NOMENC"]["H"] if c.value}
     assert "[HEA0100-B]" in composants and "[HEA0100]" not in composants
-    refs = [c.value for c in wb["REF"]["A"]]
-    assert "HEA0100-B" in refs and "HEA0100" not in refs
+    assert "REF" not in wb.sheetnames  # seules les feuilles d'import sont livrées
 
     x = appel(site + "/api/references/canevas/retablir", "POST", {"original": "HEA0100"}, j)
     assert (x["ref"], x["modifiee"]) == ("HEA0100", False)

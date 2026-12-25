@@ -184,7 +184,7 @@ function Application({ utilisateur, onMisAJour, onDeconnexion }) {
       if (r.refs_enregistrees?.length)
         toast.success(
           r.refs_enregistrees.length > 1 ? `${r.refs_enregistrees.length} références enregistrées` : 'Référence enregistrée',
-          { description: r.refs_enregistrees.map((x) => `${x.profil} → ${x.ref}`).join(' · ') + ' · ajoutée à REF' },
+          { description: r.refs_enregistrees.map((x) => `${x.profil} → ${x.ref}`).join(' · ') + ' · ajoutée à la page Références' },
         );
       if (r.projet?.erreur) toast.warning('Canevas générés', { description: r.projet.erreur });
       else
@@ -635,8 +635,8 @@ function RefsManquantes({ manquants, refsSaisies, enCours, onAppliquer }) {
         {manquants.length > 0 && (
           <CardDescription>
             Ces profils n'existent pas dans la feuille REF. Saisissez leur référence article Odoo,
-            puis régénérez : elle sera utilisée dans DEBITAGE NOMENC, ajoutée à la feuille REF du canevas
-            et enregistrée en base pour les prochains OF.
+            puis régénérez : elle sera utilisée dans DEBITAGE NOMENC et enregistrée dans la page Références pour les
+            prochains OF.
           </CardDescription>
         )}
       </CardHeader>

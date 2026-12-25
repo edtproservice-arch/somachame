@@ -484,8 +484,14 @@ def _liste_in_put(lignes: list[Ligne], avec_qualite: bool):
     return [[l.repere, l.profil, l.qte, l.long, l.surface, l.poids, l.pds_tot, l.designation] for l in lignes]
 
 
-# OF qui n'a que Liste Expédition et Liste Débitage : seules feuilles livrées.
+# Seules feuilles livrées : celles à importer dans Odoo. Les autres feuilles du canevas
+# (IN PUT, REF, LITE…, LISTE DES REPERE SOUDAGE) servent au calcul puis sont retirées.
 # (Feuil1, masquée, porte la liste déroulante des catégories de Peint IMPORT.)
+FEUILLES_LIVREES = {
+    "produit": ["débitage IMPORT", "Assem IMPORT", "Soude IMPORT", "Finition IMPORT", "Peint IMPORT", "Feuil1"],
+    "nomenclature": ["DEBITAGE NOMENC", "ASSEMBLAGE NOMENC", "NOMENC SOUDAGE", "NOMENC FINITION", "NOMENC PEINTURE"],
+}
+# OF qui n'a que Liste Expédition et Liste Débitage.
 FEUILLES_SANS_ASSEMBLAGE = {
     "produit": ["débitage IMPORT", "Peint IMPORT", "Feuil1"],
     "nomenclature": ["DEBITAGE NOMENC", "NOMENC PEINTURE"],
@@ -501,7 +507,7 @@ def _garder_feuilles(wb, noms: list[str]) -> None:
     wb.active = 0
 
 
-def construire_canva_produit(of: DonneesOF, p: Parametres) -> tuple[bytes, dict]:
+def construire_canva_produit(of: DonneesOF, p: Parametres, feuilles_travail: bool = False) -> tuple[bytes, dict]:
     wb = load_workbook(CANEVAS_PRODUIT)
     projet = _nombre(p.code_projet)
     num_of = f"OF {p.source}"
@@ -559,8 +565,9 @@ def construire_canva_produit(of: DonneesOF, p: Parametres) -> tuple[bytes, dict]
             dv.add(f"O2:O{len(lignes) + 1}")
         compte[prefixe] = len(lignes)
 
+    if not feuilles_travail:
+        _garder_feuilles(wb, (FEUILLES_SANS_ASSEMBLAGE if of.sans_assemblage else FEUILLES_LIVREES)["produit"])
     if of.sans_assemblage:
-        _garder_feuilles(wb, FEUILLES_SANS_ASSEMBLAGE["produit"])
         compte = {"D/": len(of.debitage), "P/": len(of.expedition)}
     return _octets(wb), compte
 
@@ -598,6 +605,7 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
                                   manuelles: dict[str, str] | None = None,
                                   ajoutees: list[RefArticle] | None = None,
                                   modifiees: dict[str, RefArticle] | None = None,
+                                  feuilles_travail: bool = False,
                                   ) -> tuple[bytes, dict, list[str], list[dict], list[RefArticle]]:
     """ajoutees : références enregistrées depuis l'application, écrites dans REF."""
     wb = load_workbook(CANEVAS_NOMENCLATURE)
@@ -813,8 +821,9 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
     # l'application (celles enregistrées en base, puis celles saisies ici).
     _modifier_ref(wb["REF"], modifiees or {})
     _ajouter_a_ref(wb["REF"], [a for a in (ajoutees or []) if _norm(a.designation) not in saisies] + list(saisies.values()))
+    if not feuilles_travail:
+        _garder_feuilles(wb, (FEUILLES_SANS_ASSEMBLAGE if of.sans_assemblage else FEUILLES_LIVREES)["nomenclature"])
     if of.sans_assemblage:
-        _garder_feuilles(wb, FEUILLES_SANS_ASSEMBLAGE["nomenclature"])
         compte = {"debitage": len(nomenc_deb), "peinture": len(peinture)}
     return _octets(wb), compte, alertes, refs_manquantes, list(saisies.values())
 
@@ -842,12 +851,13 @@ class Resultat:
 def traiter(contenu: bytes, code_projet: str = "", source: str = "", categorie: str = "",
             refs: list[RefArticle] | None = None, refs_manuelles: dict[str, str] | None = None,
             ajoutees: list[RefArticle] | None = None,
-            modifiees: dict[str, RefArticle] | None = None) -> Resultat:
+            modifiees: dict[str, RefArticle] | None = None, feuilles_travail: bool = False) -> Resultat:
     """refs_manuelles : {profil: référence} saisis pour les profils absents de REF.
     ajoutees : références déjà ajoutées depuis l'application (base), recherchées
     après celles du canevas et écrites dans sa feuille REF.
     modifiees : {référence d'origine: article} lignes du canevas modifiées depuis
-    l'application ; refs doit déjà en tenir compte."""
+    l'application ; refs doit déjà en tenir compte.
+    feuilles_travail : garde aussi les feuilles de calcul du canevas (contrôle, tests)."""
     of = lire_of(contenu)
     p = Parametres(
         code_projet=(code_projet or of.code_affaire).strip(),
@@ -859,9 +869,10 @@ def traiter(contenu: bytes, code_projet: str = "", source: str = "", categorie: 
     if not p.source:
         raise ErreurOF("N° d'OF introuvable dans DONNEES (N° OF) : renseignez-le.")
     refs = (refs if refs is not None else charger_referentiel()) + list(ajoutees or [])
-    produit, cp = construire_canva_produit(of, p)
+    produit, cp = construire_canva_produit(of, p, feuilles_travail)
     manuelles = {_norm(k): v.strip() for k, v in (refs_manuelles or {}).items() if v and v.strip()}
-    nomenc, cn, alertes, manquants, saisies = construire_canva_nomenclature(of, p, refs, manuelles, ajoutees, modifiees)
+    nomenc, cn, alertes, manquants, saisies = construire_canva_nomenclature(
+        of, p, refs, manuelles, ajoutees, modifiees, feuilles_travail)
     return Resultat(of, p, produit, nomenc, cp, cn, alertes, manquants, saisies)
 
 

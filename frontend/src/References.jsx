@@ -105,9 +105,8 @@ export default function References({ utilisateur }) {
         <h1 className="text-2xl font-semibold tracking-tight">Références REF</h1>
         <p className="text-sm text-muted-foreground">
           Toutes les références de la feuille REF du canevas CANVA NOMECLATURE (modifiables), et celles ajoutées
-          pour les profils qui n'y figurent pas. Une ligne du canevas modifiée sert aux conversions et remplace la
-          ligne d'origine dans la feuille REF générée. Les références ajoutées servent à toutes les conversions et sont ajoutées à la feuille
-          REF de chaque canevas généré.
+          pour les profils qui n'y figurent pas. Les lignes modifiées ou ajoutées servent à
+          toutes les conversions suivantes.
         </p>
       </div>
 
@@ -216,7 +215,7 @@ export default function References({ utilisateur }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Retirer la référence de {aSupprimer?.designation} ?</AlertDialogTitle>
             <AlertDialogDescription>
-              {aSupprimer?.designation} → {aSupprimer?.ref} ne sera plus utilisée ni ajoutée à la feuille REF, pour tout
+              {aSupprimer?.designation} → {aSupprimer?.ref} ne sera plus utilisée, pour tout
               le monde. Les prochains OF qui contiennent ce profil le signaleront de nouveau comme manquant. Les canevas
               déjà générés ne changent pas.
             </AlertDialogDescription>

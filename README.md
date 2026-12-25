@@ -4,8 +4,8 @@ Transforme un **Ordre de Fabrication** (`Ordre de fabrication OF;xxxx-Rev xx.xls
 
 | Sortie | Feuilles |
 |---|---|
-| `CANVA DE PRODUIT OF<n°>-<projet>.xlsx` | debitage IN PUT, expd IN PUT, débitage IMPORT (D/), Assem (A/), Soude (S/), Finition (F/), Peint (P/) IMPORT, Feuil1 |
-| `CANVA NOMECLATURE OF<n°>-<projet>.xlsx` | REF, LITE DEBITAGE, LITE ASSEMBLAGE, LISTE DES REPERE SOUDAGE, DEBITAGE / ASSEMBLAGE NOMENC, NOMENC SOUDAGE / FINITION / PEINTURE |
+| `CANVA DE PRODUIT OF<n°>-<projet>.xlsx` | débitage IMPORT (D/), Assem (A/), Soude (S/), Finition (F/), Peint (P/) IMPORT. Sans Liste Assemblage : débitage et Peint IMPORT |
+| `CANVA NOMECLATURE OF<n°>-<projet>.xlsx` | DEBITAGE / ASSEMBLAGE NOMENC, NOMENC SOUDAGE / FINITION / PEINTURE. Sans Liste Assemblage : DEBITAGE NOMENC et NOMENC PEINTURE |
 
 - **backend/** — Python (FastAPI + openpyxl). Toute la logique est dans `traitement.py`.
   Les modèles `backend/modeles/CANVA DE PRODUIT.xlsx` et `CANVA NOMECLATURE.xlsx` (dont la feuille REF)

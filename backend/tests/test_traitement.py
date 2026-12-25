@@ -123,7 +123,7 @@ def test_repere_unique_coupe_vers_soudage():
     ws.append(["2678-198-CVT1", "L60*6", 1, "S235JR", 1399, 0.3, 7.6, 7.6, "CVT"])
     f = io.BytesIO()
     wb.save(f)
-    r = traiter(f.getvalue(), refs=REFS)
+    r = traiter(f.getvalue(), refs=REFS, feuilles_travail=True)
     lite = [l[0] for l in _feuille(r.nomenclature, "LITE ASSEMBLAGE")[1:]]
     assert "2678-198-CVT1" not in lite
     soud = _feuille(r.nomenclature, "LISTE DES REPERE SOUDAGE")
@@ -136,7 +136,7 @@ def test_repere_unique_coupe_vers_soudage():
 
 
 def test_lite_assemblage_sans_lignes_grises():
-    r = traiter(faux_of(), refs=REFS)
+    r = traiter(faux_of(), refs=REFS, feuilles_travail=True)
     lite = _feuille(r.nomenclature, "LITE ASSEMBLAGE")[1:]
     assert [l[0] for l in lite] == ["198-PF17", "198-PL9"]
     assert lite[0][10:12] == ("2678-198-P1", 2) and lite[1][10] is None
@@ -149,7 +149,7 @@ def test_reperes_soudage_depuis_k_l_tries_z_a():
     ws.append(["198-PF36", "HEA100", 3, "S235JR", 1203, 0.7, 20.1, 60.3, "BRACON"])
     f = io.BytesIO()
     wb.save(f)
-    r = traiter(f.getvalue(), refs=REFS)
+    r = traiter(f.getvalue(), refs=REFS, feuilles_travail=True)
     soud = [l[:2] for l in _feuille(r.nomenclature, "LISTE DES REPERE SOUDAGE")[1:] if l[0]]
     assert soud == [("2678-198-P1", 2), ("2678-198-B1", 3)]
 
@@ -181,7 +181,7 @@ def test_reference_saisie_ajoutee_a_ref():
     refs = [x for x in traitement.charger_referentiel() if x.designation != "HEA100"]
     n = len(traitement.charger_referentiel())
 
-    r = traitement.traiter(of.read_bytes(), refs=refs, refs_manuelles={"HEA100": "MA-REF"})
+    r = traitement.traiter(of.read_bytes(), refs=refs, refs_manuelles={"HEA100": "MA-REF"}, feuilles_travail=True)
     assert [(a.ref, a.designation) for a in r.refs_saisies] == [("MA-REF", "HEA100")]
     ws = openpyxl.load_workbook(io.BytesIO(r.nomenclature))["REF"]
     assert next(iter(ws.tables.values())).ref == f"A1:C{n + 2}"
@@ -189,7 +189,7 @@ def test_reference_saisie_ajoutee_a_ref():
 
     # Conversion suivante : la référence vient de la base, sans saisie.
     ajoutee = traitement.RefArticle("MA-REF", "HEA100", "S275JR")
-    r2 = traitement.traiter(of.read_bytes(), refs=refs, ajoutees=[ajoutee])
+    r2 = traitement.traiter(of.read_bytes(), refs=refs, ajoutees=[ajoutee], feuilles_travail=True)
     assert not r2.manquants and not r2.refs_saisies
     ws = openpyxl.load_workbook(io.BytesIO(r2.nomenclature))["REF"]
     assert [c.value for c in ws[n + 2]] == ["MA-REF", "HEA100", "S275JR"]
@@ -295,3 +295,18 @@ def test_scinder_of_sans_liste_assemblage():
                       for w in parties]
             assert max(map(len, lignes)) <= 100
             assert [l for p in lignes for l in p] == [tuple(l) for l in _lignes_tableau(entier, nom)]
+
+
+def test_feuilles_livrees_of_complet():
+    """OF complet : seulement les cinq feuilles d'import de chaque canevas ; les feuilles
+    de calcul ne changent rien à leur contenu."""
+    r, tout = traiter(faux_of(), refs=REFS), traiter(faux_of(), refs=REFS, feuilles_travail=True)
+    prod, nom = (load_workbook(io.BytesIO(b)) for b in (r.produit, r.nomenclature))
+    assert [w.title for w in prod if w.sheet_state == "visible"] == [
+        "débitage IMPORT", "Assem IMPORT", "Soude IMPORT", "Finition IMPORT", "Peint IMPORT"]
+    assert nom.sheetnames == [
+        "DEBITAGE NOMENC", "ASSEMBLAGE NOMENC", "NOMENC SOUDAGE", "NOMENC FINITION", "NOMENC PEINTURE"]
+    assert prod["Peint IMPORT"].data_validations.dataValidation  # liste des catégories gardée
+    for wb, entier in ((prod, tout.produit), (nom, tout.nomenclature)):
+        for ws in wb:
+            assert list(ws.iter_rows(values_only=True)) == _feuille(entier, ws.title)
