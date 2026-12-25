@@ -19,7 +19,7 @@ import io
 import re
 import unicodedata
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from copy import copy
@@ -138,10 +138,11 @@ class DonneesOF:
     expedition: list[Ligne] = field(default_factory=list)
     assemblage: list[Ligne] = field(default_factory=list)
     debitage: list[Ligne] = field(default_factory=list)
+    alertes: list[str] = field(default_factory=list)  # anomalies de l'OF corrigées à la lecture
 
     @property
     def sans_assemblage(self) -> bool:
-        """OF avec seulement Liste Expédition et Liste Débitage."""
+        """OF avec seulement Liste Expédition et Liste Débitage (Liste Assemblage absente ou masquée)."""
         return not self.assemblage
 
 
@@ -282,8 +283,29 @@ def lire_of(contenu: bytes) -> DonneesOF:
             manquantes.append(nom)
         else:
             setattr(of, attr, _lire_liste(ws))
+            if attr == "assemblage" and not of.assemblage and of.expedition:
+                # Feuille présente mais vide (ex. OF 394) : l'OF reste complet. Chaque repère
+                # expédié est une pièce seule, comme un article à repère unique (entête + pièce).
+                for l in of.expedition:
+                    of.assemblage += [
+                        replace(l, designation="", style={}),
+                        replace(l, designation=l.designation or l.profil or l.repere, style={}),
+                    ]
+                of.alertes.append(
+                    f"Liste Assemblage vide : les {len(of.expedition)} repères de la Liste Expédition sont traités "
+                    "comme des pièces seules (soudage, finition, peinture) ; ASSEMBLAGE NOMENC est donc vide."
+                )
     if manquantes:
         raise ErreurOF("Feuille(s) absente(s) de l'OF : " + ", ".join(manquantes) + ".")
+    # Quantités collées une colonne trop à droite, sous « Qualité » (ex. OF 394).
+    decalees = [l for l in of.debitage if not l.qte and re.fullmatch(r"\d+([.,]0+)?", l.qualite or "")]
+    for l in decalees:
+        l.qte, l.qualite = _nombre(l.qualite), ""
+    if decalees:
+        of.alertes.append(
+            f"Liste Débitage : pour {len(decalees)} ligne(s), la quantité est dans la colonne « Qualité ». Elle a été "
+            "reprise comme quantité ; la nuance manque dans l'OF."
+        )
     if not of.debitage and not of.expedition:
         raise ErreurOF("L'OF ne contient aucune ligne de débitage ni d'expédition.")
     return of
@@ -873,7 +895,7 @@ def traiter(contenu: bytes, code_projet: str = "", source: str = "", categorie: 
     manuelles = {_norm(k): v.strip() for k, v in (refs_manuelles or {}).items() if v and v.strip()}
     nomenc, cn, alertes, manquants, saisies = construire_canva_nomenclature(
         of, p, refs, manuelles, ajoutees, modifiees, feuilles_travail)
-    return Resultat(of, p, produit, nomenc, cp, cn, alertes, manquants, saisies)
+    return Resultat(of, p, produit, nomenc, cp, cn, of.alertes + alertes, manquants, saisies)
 
 
 if __name__ == "__main__":

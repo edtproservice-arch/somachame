@@ -512,7 +512,7 @@ function Resultat({ r, refsSaisies, enCours, onAppliquer }) {
             </CardDescription>
             {of.sans_assemblage && (
               <p className="mt-1 text-sm text-muted-foreground">
-                OF sans Liste Assemblage (absente, vide ou masquée) : canevas limités au débitage et à la peinture.
+                OF sans Liste Assemblage (absente ou masquée) : canevas limités au débitage et à la peinture.
               </p>
             )}
           </div>

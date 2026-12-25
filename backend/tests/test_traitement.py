@@ -310,3 +310,26 @@ def test_feuilles_livrees_of_complet():
     for wb, entier in ((prod, tout.produit), (nom, tout.nomenclature)):
         for ws in wb:
             assert list(ws.iter_rows(values_only=True)) == _feuille(entier, ws.title)
+
+
+def test_liste_assemblage_vide_of_complet():
+    """Liste Assemblage visible mais vide (OF 394) : l'OF reste complet, les repères
+    expédiés sont des pièces seules. Quantités décalées sous « Qualité » : reprises."""
+    wb = load_workbook(io.BytesIO(faux_of()))
+    ass, deb = wb["Liste Assemblage"], wb["Liste Débitage "]
+    ass.delete_rows(5, ass.max_row)
+    for r in range(5, deb.max_row + 1):
+        deb.cell(r, 4).value, deb.cell(r, 3).value = deb.cell(r, 3).value, None
+    f = io.BytesIO()
+    wb.save(f)
+    r = traiter(f.getvalue(), refs=REFS)
+    assert not r.of.sans_assemblage
+    nom = load_workbook(io.BytesIO(r.nomenclature))
+    assert nom.sheetnames == [
+        "DEBITAGE NOMENC", "ASSEMBLAGE NOMENC", "NOMENC SOUDAGE", "NOMENC FINITION", "NOMENC PEINTURE"]
+    for feuille, prefixe in (("NOMENC SOUDAGE", "S/"), ("NOMENC FINITION", "F/"), ("NOMENC PEINTURE", "P/")):
+        assert [tuple(l[4:6]) for l in _lignes_tableau(nom, feuille)] == [(prefixe + "2678-198-P1", 2)]
+    assert [l[5] for l in _lignes_tableau(nom, "DEBITAGE NOMENC")] == [2, 2]
+    assert [l.qualite for l in r.of.debitage] == ["", ""]
+    assert any("Liste Assemblage vide" in a for a in r.alertes)
+    assert any("colonne « Qualité »" in a for a in r.alertes)
