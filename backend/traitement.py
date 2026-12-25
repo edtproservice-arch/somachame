@@ -626,7 +626,7 @@ def construire_canva_nomenclature(of: DonneesOF, p: Parametres, refs: list[RefAr
         ])
         produit = "D/" + l.repere
         nomenc_deb.append([
-            f"{code}/1-Pré-fabrication", f"{code}/2-Débitage", code, source, produit, l.qte,
+            f"{code}/1-Pré-fabrication", f"{code}/2-Débitage", code, f"OF {source}", produit, l.qte,
             f"Unité({produit})", f"[{comp}]", l.pds_tot, f"Kg({comp})", "DÉBITAGE",
         ])
     _ecrire_table(

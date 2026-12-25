@@ -76,7 +76,7 @@ def test_conversion_complete():
     assert peint[1][0] == "P/2678-198-P1" and peint[1][12:14] == ("POTEAU", "IPE200")
 
     nd = _feuille(r.nomenclature, "DEBITAGE NOMENC")
-    assert nd[2][:11] == ("2678/1-Pré-fabrication", "2678/2-Débitage", 2678, 198, "D/198-PL9", 2,
+    assert nd[2][:11] == ("2678/1-Pré-fabrication", "2678/2-Débitage", 2678, "OF 198", "D/198-PL9", 2,
                           "Unité(D/198-PL9)", "[TN-12]", 9.6, "Kg(TN-12)", "DÉBITAGE")
 
     na = _feuille(r.nomenclature, "ASSEMBLAGE NOMENC")
@@ -265,6 +265,7 @@ def test_of_sans_liste_assemblage(cas):
     assert [w.title for w in prod if w.sheet_state == "visible"] == ["débitage IMPORT", "Peint IMPORT"]
     assert nom.sheetnames == ["DEBITAGE NOMENC", "NOMENC PEINTURE"]
     assert prod["Peint IMPORT"].data_validations.dataValidation  # liste des catégories gardée
+    assert {l[3] for l in _lignes_tableau(nom, "DEBITAGE NOMENC")} == {"OF 198"}  # colonne Source
     peinture = _lignes_tableau(nom, "NOMENC PEINTURE")
     assert [l[4] for l in peinture] == ["P/" + l.repere for l in r.of.expedition]
     assert all(l[7] == "D/" + l[4][2:] and l[1].endswith("/2-Débitage") and l[2].endswith("/6-Peinture")
