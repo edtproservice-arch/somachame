@@ -262,7 +262,7 @@ def test_of_sans_liste_assemblage(cas):
     r = traiter(flux.getvalue())
     assert r.of.sans_assemblage
     prod, nom = (load_workbook(io.BytesIO(b)) for b in (r.produit, r.nomenclature))
-    assert [w.title for w in prod if w.sheet_state == "visible"] == ["debitage IN PUT", "Peint IMPORT"]
+    assert [w.title for w in prod if w.sheet_state == "visible"] == ["débitage IMPORT", "Peint IMPORT"]
     assert nom.sheetnames == ["DEBITAGE NOMENC", "NOMENC PEINTURE"]
     assert prod["Peint IMPORT"].data_validations.dataValidation  # liste des catégories gardée
     peinture = _lignes_tableau(nom, "NOMENC PEINTURE")
@@ -284,7 +284,7 @@ def test_scinder_of_sans_liste_assemblage():
     flux = io.BytesIO()
     wb.save(flux)
     r = traiter(flux.getvalue())
-    for quoi, feuilles in (("produit", ["debitage IN PUT", "Peint IMPORT"]),
+    for quoi, feuilles in (("produit", ["débitage IMPORT", "Peint IMPORT"]),
                            ("nomenclature", ["DEBITAGE NOMENC", "NOMENC PEINTURE"])):
         entier = load_workbook(io.BytesIO(getattr(r, quoi)))
         parties = [load_workbook(io.BytesIO(p)) for p in scinder(getattr(r, quoi), quoi)]

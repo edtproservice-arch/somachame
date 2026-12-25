@@ -487,7 +487,7 @@ def _liste_in_put(lignes: list[Ligne], avec_qualite: bool):
 # OF qui n'a que Liste Expédition et Liste Débitage : seules feuilles livrées.
 # (Feuil1, masquée, porte la liste déroulante des catégories de Peint IMPORT.)
 FEUILLES_SANS_ASSEMBLAGE = {
-    "produit": ["debitage IN PUT", "Peint IMPORT", "Feuil1"],
+    "produit": ["débitage IMPORT", "Peint IMPORT", "Feuil1"],
     "nomenclature": ["DEBITAGE NOMENC", "NOMENC PEINTURE"],
 }
 
@@ -561,7 +561,7 @@ def construire_canva_produit(of: DonneesOF, p: Parametres) -> tuple[bytes, dict]
 
     if of.sans_assemblage:
         _garder_feuilles(wb, FEUILLES_SANS_ASSEMBLAGE["produit"])
-        compte = {"Débitage": len(of.debitage), "P/": len(of.expedition)}
+        compte = {"D/": len(of.debitage), "P/": len(of.expedition)}
     return _octets(wb), compte
 
 
@@ -940,8 +940,8 @@ def scinder(contenu: bytes, quoi: str) -> list[bytes]:
     feuilles = list(FEUILLES_A_SCINDER[quoi])
     wb = load_workbook(io.BytesIO(contenu))
     if quoi == "produit" and "débitage IMPORT" not in wb.sheetnames:
-        # OF sans assemblage : debitage IN PUT est livrée à la place de débitage IMPORT,
-        # elle suit donc la même limite.
+        # OF sans assemblage enregistrés les 24 et 25/12/2026 : debitage IN PUT y était
+        # livrée à la place de débitage IMPORT, elle suit donc la même limite.
         feuilles.append("debitage IN PUT")
     decoupes = {}
     for nom in feuilles:
